@@ -33,33 +33,11 @@ function wp_author_slug_activation() {
 		)
 	);
 
-	$conflicts = array();
-
 	foreach ( $users as $user ) {
 		if ( ! empty( $user->display_name ) ) {
-			$proposed_slug = sanitize_title( $user->display_name );
-
-			// Check for conflicts with existing pages.
-			$existing_page = get_page_by_path( $proposed_slug );
-			if ( $existing_page ) {
-				$conflicts[] = array(
-					'user_id' => $user->ID,
-					'page_id' => $existing_page->ID,
-				);
-			}
-
-			wp_update_user(
-				array(
-					'ID'            => $user->ID,
-					'user_nicename' => $proposed_slug,
-				)
-			);
+			// Saving a user is enough, see Obenland_Wp_Author_Slug::wp_pre_insert_user_data().
+			wp_update_user( array( 'ID' => $user->ID ) );
 		}
-	}
-
-	// Store conflicts for admin notices.
-	if ( ! empty( $conflicts ) ) {
-		update_option( 'wp_author_slug_conflicts', $conflicts );
 	}
 }
 register_activation_hook( __FILE__, 'wp_author_slug_activation' );
@@ -67,26 +45,34 @@ register_activation_hook( __FILE__, 'wp_author_slug_activation' );
 /**
  * Restores users' nicenames.
  *
- * Only runs on deactivation of plugin.
+ * Only runs on deactivation of plugin. Nicenames that were chosen on purpose are kept.
  */
 function wp_author_slug_deactivation() {
-	$users = get_users(
+	$plugin = Obenland_Wp_Author_Slug::get_instance();
+	$users  = get_users(
 		array(
 			'blog_id' => '',
-			'fields'  => array( 'ID', 'user_login' ),
+			'fields'  => array( 'ID', 'user_login', 'user_nicename', 'display_name' ),
 		)
 	);
 
+	remove_filter( 'wp_pre_insert_user_data', array( $plugin, 'wp_pre_insert_user_data' ) );
+
 	foreach ( $users as $user ) {
-		wp_update_user(
-			array(
-				'ID'            => $user->ID,
-				'user_nicename' => sanitize_title( $user->user_login ),
-			)
-		);
+		// Earlier versions stored nicenames that WordPress can't save again.
+		$is_unusable = sanitize_user( $user->user_nicename, true ) !== $user->user_nicename;
+
+		if ( $is_unusable || $plugin->is_based_on( $user->user_nicename, $plugin->get_slug( $user->display_name ) ) ) {
+			wp_update_user(
+				array(
+					'ID'            => $user->ID,
+					'user_nicename' => $plugin->get_login_slug( $user->user_login ),
+				)
+			);
+		}
 	}
 
-	// Clean up stored conflicts.
+	// Earlier versions stored conflicts.
 	delete_option( 'wp_author_slug_conflicts' );
 }
 register_deactivation_hook( __FILE__, 'wp_author_slug_deactivation' );

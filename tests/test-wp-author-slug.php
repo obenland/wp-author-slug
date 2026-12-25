@@ -11,156 +11,182 @@
 class Test_WP_Author_Slug extends WP_UnitTestCase {
 
 	/**
-	 * Reset $_REQUEST and the conflicts option between tests so global state
-	 * does not leak.
-	 */
-	public function tear_down() {
-		unset( $_REQUEST['display_name'] );
-		delete_option( 'wp_author_slug_conflicts' );
-		parent::tear_down();
-	}
-
-	/**
-	 * Tests that `pre_user_nicename` overrides the input with the sanitized
-	 * `display_name` from the request.
-	 */
-	public function test_pre_user_nicename_uses_request_display_name() {
-		$_REQUEST['display_name'] = 'Jane Doe';
-
-		$this->assertSame(
-			'jane-doe',
-			Obenland_Wp_Author_Slug::get_instance()->pre_user_nicename( 'jane' )
-		);
-	}
-
-	/**
-	 * Tests that `pre_user_nicename` sanitizes special characters and casing.
-	 */
-	public function test_pre_user_nicename_sanitizes_special_chars() {
-		$_REQUEST['display_name'] = 'Über Café  &  More!';
-
-		$this->assertSame(
-			'uber-cafe-more',
-			Obenland_Wp_Author_Slug::get_instance()->pre_user_nicename( 'fallback' )
-		);
-	}
-
-	/**
-	 * Tests that `pre_user_nicename` passes the input through untouched when
-	 * no `display_name` is in the request.
-	 */
-	public function test_pre_user_nicename_passes_through_when_request_unset() {
-		$this->assertSame(
-			'fallback-name',
-			Obenland_Wp_Author_Slug::get_instance()->pre_user_nicename( 'fallback-name' )
-		);
-	}
-
-	/**
-	 * Tests that `pre_user_nicename` passes through when `display_name` is
-	 * present but empty (the `! empty()` guard).
-	 */
-	public function test_pre_user_nicename_passes_through_when_request_empty() {
-		$_REQUEST['display_name'] = '';
-
-		$this->assertSame(
-			'fallback-name',
-			Obenland_Wp_Author_Slug::get_instance()->pre_user_nicename( 'fallback-name' )
-		);
-	}
-
-	/**
-	 * Tests that the class registers `pre_user_nicename` on the filter chain
-	 * during bootstrap (via Obenland_Wp_Plugins_V5::hook()).
-	 */
-	public function test_pre_user_nicename_filter_is_registered() {
-		$this->assertNotFalse(
-			has_filter(
-				'pre_user_nicename',
-				array( Obenland_Wp_Author_Slug::get_instance(), 'pre_user_nicename' )
-			)
-		);
-	}
-
-	/**
-	 * Tests that `admin_notices` outputs nothing when there are no recorded
-	 * conflicts (the early-return branch).
-	 */
-	public function test_admin_notices_silent_when_no_conflicts() {
-		// No conflicts option set.
-		ob_start();
-		Obenland_Wp_Author_Slug::get_instance()->admin_notices();
-		$output = ob_get_clean();
-
-		$this->assertSame( '', $output );
-	}
-
-	/**
-	 * Tests that `admin_notices` outputs nothing when conflicts exist but the
-	 * current user lacks the `edit_users` capability.
-	 */
-	public function test_admin_notices_silent_for_users_without_cap() {
-		$user_id = self::factory()->user->create( array( 'role' => 'subscriber' ) );
-		$page_id = self::factory()->post->create(
-			array(
-				'post_type'   => 'page',
-				'post_status' => 'publish',
-			)
-		);
-
-		update_option(
-			'wp_author_slug_conflicts',
-			array(
-				array(
-					'user_id' => $user_id,
-					'page_id' => $page_id,
-				),
-			)
-		);
-
-		wp_set_current_user( $user_id );
-
-		ob_start();
-		Obenland_Wp_Author_Slug::get_instance()->admin_notices();
-		$output = ob_get_clean();
-
-		$this->assertSame( '', $output );
-	}
-
-	/**
-	 * Tests that `admin_notices` outputs the conflict notice when conflicts
-	 * exist AND the current user can `edit_users`.
+	 * Writes a nicename to the database, as if it was saved without the plugin or by an earlier version of it.
 	 *
-	 * Asserts on the user-visible content: error class, conflicting user's
-	 * display name, the proposed slug, and a link to edit the conflicting
-	 * page.
+	 * @param int    $user_id  User ID.
+	 * @param string $nicename The nicename.
 	 */
-	public function test_admin_notices_renders_conflict_for_admin() {
-		$admin_id = self::factory()->user->create( array( 'role' => 'administrator' ) );
-		$user_id  = self::factory()->user->create(
+	private function set_nicename( int $user_id, string $nicename ): void {
+		global $wpdb;
+
+		$wpdb->update( $wpdb->users, array( 'user_nicename' => $nicename ), array( 'ID' => $user_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		clean_user_cache( $user_id );
+	}
+
+	/**
+	 * Returns the admin notice as seen on the Plugins screen.
+	 *
+	 * @return string The notice's markup.
+	 */
+	private function get_notice(): string {
+		set_current_screen( 'plugins' );
+
+		return get_echo( array( Obenland_Wp_Author_Slug::get_instance(), 'admin_notices' ) );
+	}
+
+	/**
+	 * Tests that new users get a slug from their display name, and that it survives later updates.
+	 *
+	 * @dataProvider data_display_names
+	 *
+	 * @param string $display_name Display name.
+	 * @param string $slug         Expected slug.
+	 */
+	public function test_new_user_slug_comes_from_display_name( string $display_name, string $slug ): void {
+		$user_id = self::factory()->user->create(
 			array(
-				'display_name' => 'About Us',
-				'role'         => 'author',
+				'user_login'   => 'secret-login',
+				'display_name' => $display_name,
 			)
 		);
+
+		$this->assertIsInt( $user_id );
+		$this->assertSame( $slug, get_userdata( $user_id )->user_nicename );
+
+		$updated = wp_update_user(
+			array(
+				'ID'         => $user_id,
+				'user_email' => 'new@example.org',
+			)
+		);
+
+		$this->assertSame( $user_id, $updated );
+		$this->assertSame( $slug, get_userdata( $user_id )->user_nicename );
+	}
+
+	/**
+	 * Display names and their slugs.
+	 *
+	 * @return array[]
+	 */
+	public function data_display_names(): array {
+		return array(
+			'accents and symbols' => array( 'Über Café  &  More!', 'uber-cafe-more' ),
+			'partly Latin'        => array( 'Иван Smith', 'smith' ),
+			'no Latin characters' => array( 'Иван', 'author-' . substr( md5( 'Иван' ), 0, 8 ) ),
+			'over 50 characters'  => array( str_repeat( 'long name ', 6 ), 'long-name-long-name-long-name-long-name-long-name' ),
+		);
+	}
+
+	/**
+	 * Tests that the slug follows the display name, however the user is updated.
+	 */
+	public function test_slug_follows_display_name(): void {
+		$user_id = self::factory()->user->create( array( 'user_login' => 'jane' ) );
+		$this->assertSame( 'jane', get_userdata( $user_id )->user_nicename );
+
+		foreach ( array(
+			'Jane Doe'   => 'jane-doe',
+			'Jane Smith' => 'jane-smith',
+		) as $display_name => $slug ) {
+			wp_update_user(
+				array(
+					'ID'           => $user_id,
+					'display_name' => $display_name,
+				)
+			);
+
+			$this->assertSame( $slug, get_userdata( $user_id )->user_nicename );
+		}
+	}
+
+	/**
+	 * Tests that a nicename that was chosen on purpose is never replaced.
+	 */
+	public function test_keeps_custom_nicename(): void {
+		$user_id = self::factory()->user->create(
+			array(
+				'display_name'  => 'Jane Doe',
+				'user_nicename' => 'custom',
+			)
+		);
+
+		wp_update_user(
+			array(
+				'ID'           => $user_id,
+				'display_name' => 'Jane Smith',
+			)
+		);
+		wp_author_slug_activation();
+		wp_author_slug_deactivation();
+
+		$this->assertSame( 'custom', get_userdata( $user_id )->user_nicename );
+	}
+
+	/**
+	 * Tests that users with the same display name get different slugs, and keep them.
+	 */
+	public function test_slugs_are_unique(): void {
+		$first  = self::factory()->user->create( array( 'display_name' => 'Jane Doe' ) );
+		$second = self::factory()->user->create( array( 'display_name' => 'Jane Doe' ) );
+
+		wp_update_user( array( 'ID' => $first ) );
+		wp_update_user( array( 'ID' => $second ) );
+
+		$this->assertSame( 'jane-doe', get_userdata( $first )->user_nicename );
+		$this->assertSame( 'jane-doe-2', get_userdata( $second )->user_nicename );
+	}
+
+	/**
+	 * Tests that users with a percent-encoded nicename from an earlier version can be updated again.
+	 */
+	public function test_repairs_percent_encoded_nicename(): void {
+		$user_id = self::factory()->user->create( array( 'display_name' => 'Иван' ) );
+		$this->set_nicename( $user_id, sanitize_title( 'Иван' ) );
+
+		$updated = wp_update_user(
+			array(
+				'ID'         => $user_id,
+				'user_email' => 'new@example.org',
+			)
+		);
+
+		$this->assertSame( $user_id, $updated );
+		$this->assertSame( 'author-' . substr( md5( 'Иван' ), 0, 8 ), get_userdata( $user_id )->user_nicename );
+	}
+
+	/**
+	 * Tests that deactivation restores percent-encoded nicenames, which WordPress can't save by itself.
+	 */
+	public function test_deactivation_restores_percent_encoded_nicename(): void {
+		$user_id = self::factory()->user->create(
+			array(
+				'user_login'   => 'ivan',
+				'display_name' => 'Иван',
+			)
+		);
+		$this->set_nicename( $user_id, sanitize_title( 'Иван' ) );
+
+		wp_author_slug_deactivation();
+
+		$this->assertSame( 'ivan', get_userdata( $user_id )->user_nicename );
+	}
+
+	/**
+	 * Tests that the conflict notice shows only while a page and an author archive share a URL.
+	 */
+	public function test_conflict_notice_reflects_current_urls(): void {
+		global $wp_rewrite;
+
+		$admin_id = self::factory()->user->create( array( 'role' => 'administrator' ) );
 		$page_id  = self::factory()->post->create(
 			array(
-				'post_type'   => 'page',
-				'post_status' => 'publish',
-				'post_title'  => 'About Us Page',
-				'post_name'   => 'about-us',
+				'post_type'  => 'page',
+				'post_title' => 'About Us Page',
+				'post_name'  => 'about-us',
 			)
 		);
-
-		update_option(
-			'wp_author_slug_conflicts',
-			array(
-				array(
-					'user_id' => $user_id,
-					'page_id' => $page_id,
-				),
-			)
-		);
+		self::factory()->user->create( array( 'display_name' => 'About Us' ) );
 
 		wp_set_current_user( $admin_id );
 
@@ -169,15 +195,28 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 			grant_super_admin( $admin_id );
 		}
 
-		ob_start();
-		Obenland_Wp_Author_Slug::get_instance()->admin_notices();
-		$output = ob_get_clean();
+		$this->set_permalink_structure( '/%postname%/' );
+		$this->assertSame( '', $this->get_notice(), 'Author archives live under /author/.' );
 
-		$this->assertStringContainsString( 'notice-error', $output );
-		$this->assertStringContainsString( 'WP Author Slug: Conflicts Detected', $output );
-		$this->assertStringContainsString( 'About Us', $output );
-		$this->assertStringContainsString( '<code>about-us</code>', $output );
-		$this->assertStringContainsString( 'About Us Page', $output );
+		$author_base             = $wp_rewrite->author_base;
+		$wp_rewrite->author_base = '';
+		unset( $wp_rewrite->author_structure );
+
+		$conflict = $this->get_notice();
+		wp_update_post(
+			array(
+				'ID'        => $page_id,
+				'post_name' => 'about',
+			)
+		);
+		$resolved = $this->get_notice();
+
+		$wp_rewrite->author_base = $author_base;
+		unset( $wp_rewrite->author_structure );
+
+		$this->assertStringContainsString( '<code>about-us</code>', $conflict );
+		$this->assertStringContainsString( 'About Us Page', $conflict );
+		$this->assertSame( '', $resolved, 'The page has a different slug.' );
 	}
 
 	/**
@@ -192,67 +231,13 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 			)
 		);
 
-		// Pre-condition: nicename is the auto-generated default (login).
-		$user_before = get_userdata( $user_id );
-		$this->assertSame( 'someone', $user_before->user_nicename );
+		// Users that predate the plugin have their login as nicename.
+		$this->set_nicename( $user_id, 'someone' );
 
 		wp_author_slug_activation();
 
 		$user_after = get_userdata( $user_id );
 		$this->assertSame( 'jane-doe', $user_after->user_nicename );
-	}
-
-	/**
-	 * Tests that `wp_author_slug_activation` records a conflict when a user's
-	 * proposed slug collides with an existing page slug.
-	 */
-	public function test_activation_records_page_slug_conflict() {
-		$user_id = self::factory()->user->create(
-			array(
-				'display_name' => 'About Us',
-			)
-		);
-		$page_id = self::factory()->post->create(
-			array(
-				'post_type'   => 'page',
-				'post_status' => 'publish',
-				'post_title'  => 'About Us',
-				'post_name'   => 'about-us',
-			)
-		);
-
-		wp_author_slug_activation();
-
-		$conflicts = get_option( 'wp_author_slug_conflicts' );
-
-		$this->assertIsArray( $conflicts );
-		$found = false;
-		foreach ( $conflicts as $entry ) {
-			if ( (int) $entry['user_id'] === $user_id && (int) $entry['page_id'] === $page_id ) {
-				$found = true;
-				break;
-			}
-		}
-		$this->assertTrue( $found, 'Expected the conflict between the user and the page to be recorded.' );
-	}
-
-	/**
-	 * Tests that `wp_author_slug_activation` does not record a conflict when
-	 * there is no page with the same slug.
-	 */
-	public function test_activation_no_conflict_when_no_page_collides() {
-		self::factory()->user->create(
-			array(
-				'display_name' => 'Unique Person Without Page Conflict',
-			)
-		);
-
-		wp_author_slug_activation();
-
-		$this->assertFalse(
-			(bool) get_option( 'wp_author_slug_conflicts' ),
-			'Expected no conflicts when no page has the same slug.'
-		);
 	}
 
 	/**
@@ -282,28 +267,6 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Tests that `wp_author_slug_deactivation` clears any recorded conflicts.
-	 */
-	public function test_deactivation_clears_conflicts() {
-		update_option(
-			'wp_author_slug_conflicts',
-			array(
-				array(
-					'user_id' => 1,
-					'page_id' => 2,
-				),
-			)
-		);
-
-		wp_author_slug_deactivation();
-
-		$this->assertFalse(
-			(bool) get_option( 'wp_author_slug_conflicts' ),
-			'Expected the conflicts option to be cleared on deactivation.'
-		);
-	}
-
-	/**
 	 * Tests that `wp_author_slug_activation` skips users whose `display_name`
 	 * is empty (the `! empty( $user->display_name )` guard).
 	 */
@@ -330,34 +293,6 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 
 		$nicename_after = get_userdata( $user_id )->user_nicename;
 		$this->assertSame( $nicename_before, $nicename_after );
-	}
-
-	/**
-	 * Tests that `wp_author_slug_activation` does not record a conflict when
-	 * the colliding slug belongs to a non-page post type. The conflict check
-	 * uses `get_page_by_path()`, which is page-only by default.
-	 */
-	public function test_activation_ignores_post_with_same_slug_as_proposed_user_slug() {
-		self::factory()->user->create(
-			array(
-				'display_name' => 'Some Article',
-			)
-		);
-		self::factory()->post->create(
-			array(
-				'post_type'   => 'post',
-				'post_status' => 'publish',
-				'post_title'  => 'Some Article',
-				'post_name'   => 'some-article',
-			)
-		);
-
-		wp_author_slug_activation();
-
-		$this->assertFalse(
-			(bool) get_option( 'wp_author_slug_conflicts' ),
-			'Expected no conflicts when only a non-page post shares the proposed slug.'
-		);
 	}
 
 	/**
@@ -458,40 +393,5 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 		} finally {
 			remove_filter( 'gettext', $filter, 10 );
 		}
-	}
-
-	/**
-	 * Tests that `admin_notices` skips conflict entries whose user or page no
-	 * longer exists, rather than emitting a malformed list item or triggering
-	 * a fatal error on a null user/page.
-	 */
-	public function test_admin_notices_skips_stale_conflict_entries() {
-		$admin_id = self::factory()->user->create( array( 'role' => 'administrator' ) );
-
-		update_option(
-			'wp_author_slug_conflicts',
-			array(
-				array(
-					'user_id' => 999999,
-					'page_id' => 999998,
-				),
-			)
-		);
-
-		wp_set_current_user( $admin_id );
-
-		// On multisite the `edit_users` cap is restricted to super admins.
-		if ( is_multisite() ) {
-			grant_super_admin( $admin_id );
-		}
-
-		ob_start();
-		Obenland_Wp_Author_Slug::get_instance()->admin_notices();
-		$output = ob_get_clean();
-
-		// Wrapper still renders (early-return guards passed).
-		$this->assertStringContainsString( 'notice-error', $output );
-		// But no <li> should be rendered for the stale conflict entry.
-		$this->assertStringNotContainsString( '<li>', $output );
 	}
 }
