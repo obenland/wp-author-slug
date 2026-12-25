@@ -39,7 +39,7 @@ npx wp-env run cli --config .wp-env.tests.json \
   ./vendor/bin/phpunit -c phpunit.xml --filter test_slug_follows_display_name
 ```
 
-CI runs PHPUnit on PHP 7.4 and 8.4 against the latest WordPress, single-site and multisite. Both jobs are required on `trunk`, but `phpunit.yml` only runs for the paths it lists, so a PR that touches none of them stays blocked. PHPCS runs on every push and isn’t required.
+CI runs PHPUnit on PHP 7.4 and 8.4 against the latest WordPress, single-site and multisite. Both jobs and PHPCS, which runs on every push, are required on `trunk`. Don’t add `paths:` filters under `pull_request` in `phpunit.yml`: a required check that never reports blocks the PR.
 
 ## Architecture
 
@@ -86,6 +86,7 @@ Merging a change to `README.md` or `.wordpress-org/` also starts `push-asset-rea
 
 ## Conventions
 
+- Actions in `.github/workflows/` are pinned to a full commit, with the version in a comment; Dependabot updates both. A tag can be moved to other code, and some of these steps see the WordPress.org password.
 - WordPress Coding Standards. The minimum PHP version is 7.4, and Composer resolves dev dependencies for it.
 - Docblocks on every class/method/property with aligned `@since`/`@access`/`@param`/`@return` — the existing files use dated `@since` tags (e.g. `1.1 - 03.04.2011`); follow that style when adding new methods.
 - Translatable strings in plugin code use the `wp-author-slug` text domain.
