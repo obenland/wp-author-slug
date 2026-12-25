@@ -59,8 +59,8 @@ function wp_author_slug_deactivation() {
 	remove_filter( 'wp_pre_insert_user_data', array( $plugin, 'wp_pre_insert_user_data' ) );
 
 	foreach ( $users as $user ) {
-		// Earlier versions stored nicenames that WordPress can't save again.
-		$is_unusable = sanitize_user( $user->user_nicename, true ) !== $user->user_nicename;
+		// Earlier versions stored percent-encoded nicenames, which WordPress can't save again.
+		$is_unusable = false !== strpos( $user->user_nicename, '%' );
 		$login_slug  = $plugin->get_login_slug( $user->user_login );
 
 		// Logins like "..." don't have a slug to go back to.
