@@ -20,14 +20,7 @@ const {
 } = require( '../utils' );
 
 test.describe( 'Network Admin', () => {
-	test.beforeEach( () => {
-		setUsers( { 'secret-login': 'Jane Doe', 'secret-loner': 'John Doe' } );
-		php( `
-			remove_user_from_blog( get_user_by( 'login', 'secret-loner' )->ID, 1 );
-		` );
-	} );
-
-	test.afterEach( () => {
+	test.afterAll( () => {
 		php( `
 			require_once ABSPATH . 'wp-admin/includes/plugin.php';
 			activate_plugin( 'wp-author-slug/wp-author-slug.php', '', true );
@@ -38,6 +31,11 @@ test.describe( 'Network Admin', () => {
 	test( 'deactivating restores the author slugs of the whole network, and activating replaces them', async ( {
 		page,
 	} ) => {
+		setUsers( { 'secret-login': 'Jane Doe', 'secret-loner': 'John Doe' } );
+		php( `
+			remove_user_from_blog( get_user_by( 'login', 'secret-loner' )->ID, 1 );
+		` );
+
 		await page.goto( '/wp-admin/network/plugins.php' );
 		await changePluginStatus( page, 'Network Deactivate' );
 
@@ -63,6 +61,8 @@ test.describe( 'Network Admin', () => {
 	test( 'the author slug follows a display name that is changed in the network’s user list', async ( {
 		page,
 	} ) => {
+		setUsers( { 'secret-login': 'Jane Doe' } );
+
 		await page.goto( '/wp-admin/network/users.php' );
 		await editUser( page, 'secret-login' );
 		await changeDisplayName( page, 'Jane Smith' );

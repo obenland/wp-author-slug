@@ -36,35 +36,29 @@ jobs:
                   node-version-file: '.nvmrc'
                   cache: npm
 
-            - name: Cache Playwright browsers
-              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              id: playwright-cache
-              with:
-                  path: ~/.cache/ms-playwright
-                  key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-
             - name: npm install
               run: npm ci
 
-            - name: Install Playwright browsers
-              if: steps.playwright-cache.outputs.cache-hit != 'true'
-              run: npx playwright install --with-deps chromium
+            # Tests have to wait for both sites, since Chrome drops requests when Docker sets up another one.
+            - name: Start WordPress and a network, and install the browser
+              run: |
+                  # The runner has the system packages. Installing them again slows down the start of WordPress.
+                  node_modules/.bin/playwright install --only-shell chromium &
+                  browser=$!
+                  npm run start:multisite &
+                  network=$!
+                  npm run start
+                  wait $network
+                  wait $browser
 
-            - name: Start WordPress
-              run: npm run start
-
-            - name: Start WordPress network
-              run: npm run start:multisite
-
-            - name: Run Playwright tests
+            - name: Run Playwright tests on both
               env:
                   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-              run: npm run test-e2e
-
-            - name: Run Playwright tests on a network
-              env:
-                  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-              run: npm run test-e2e-multisite
+              run: |
+                  npm run test-e2e-multisite &
+                  npm run test-e2e || failed=1
+                  wait $!
+                  exit ${failed:-0}
 
             - name: Upload artifacts on failure
               if: failure()
