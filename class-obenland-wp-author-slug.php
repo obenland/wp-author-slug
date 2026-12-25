@@ -34,6 +34,16 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	const PLACEHOLDER = 'wp-author-slug';
 
 	/**
+	 * Last number added to each slug while updating all users, so the search for a free one doesn't start over.
+	 *
+	 * @since  7 - 24.12.2026
+	 * @access protected
+	 *
+	 * @var int[]
+	 */
+	protected $suffixes = array();
+
+	/**
 	 * Constructor.
 	 *
 	 * @author Konstantin Obenland
@@ -98,32 +108,66 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	 * @return array Values for the users table.
 	 */
 	public function wp_pre_insert_user_data( $data, $update, $user_id ) {
-		$user       = $update ? get_userdata( $user_id ) : (object) $data;
-		$nicename   = $data['user_nicename'];
-		$slug       = $this->get_slug( $data['display_name'] );
-		$login_slug = $this->get_login_slug( $user->user_login );
+		$user = $update ? get_userdata( $user_id ) : (object) $data;
 
-		// After a rename, a number at the end can also be what's left of the old display name.
-		$is_current = $this->is_based_on( $nicename, $slug ) && $this->get_slug( $user->display_name ) === $slug;
-
-		if ( $nicename === $slug || ( $slug === $login_slug && $is_current ) ) {
-			return $data;
-		}
-
-		$is_replaceable = $this->is_based_on( $nicename, $login_slug ) || $this->is_based_on( $nicename, self::PLACEHOLDER );
-
-		if ( ! $is_replaceable && $update && ! $is_current ) {
-			// WordPress sanitized the stored nicename again, which leaves only fragments of the percent-encoded ones of earlier versions.
-			$old_nicename   = sanitize_title( sanitize_user( $user->user_nicename, true ) );
-			$is_automatic   = false !== strpos( $user->user_nicename, '%' ) || $this->is_generated( $old_nicename, $user->display_name );
-			$is_replaceable = $is_automatic && $this->is_based_on( $nicename, $old_nicename );
-		}
-
-		if ( $is_replaceable ) {
-			$data['user_nicename'] = $this->get_unique_slug( $slug, (int) $user_id, $login_slug );
+		if ( $this->is_replaceable( $data['user_nicename'], $data['display_name'], $user, $update ) ) {
+			$data['user_nicename'] = $this->get_unique_slug( $this->get_slug( $data['display_name'] ), (int) $user_id, $this->get_login_slug( $user->user_login ) );
 		}
 
 		return $data;
+	}
+
+	/**
+	 * Checks whether a nicename should be replaced with the slug for the display name.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access protected
+	 *
+	 * @param string           $nicename     The nicename WordPress is about to save.
+	 * @param string           $display_name The display name WordPress is about to save.
+	 * @param WP_User|stdClass $user         The user as currently stored, or the data of a new user.
+	 * @param bool             $update       Whether the user exists already.
+	 * @return bool Whether the nicename should be replaced.
+	 */
+	protected function is_replaceable( $nicename, $display_name, $user, $update ) {
+		$slug       = $this->get_slug( $display_name );
+		$login_slug = $this->get_login_slug( $user->user_login );
+
+		// After a rename, a number at the end can also be what's left of the old display name.
+		$is_current = $this->is_based_on( $nicename, $slug ) && ( $user->display_name === $display_name || $this->get_slug( $user->display_name ) === $slug );
+
+		if ( $nicename === $slug || ( $slug === $login_slug && $is_current ) ) {
+			return false;
+		}
+
+		if ( $this->is_based_on( $nicename, $login_slug ) || $this->is_based_on( $nicename, self::PLACEHOLDER ) ) {
+			return true;
+		}
+
+		if ( ! $update || $is_current ) {
+			return false;
+		}
+
+		// WordPress sanitized the stored nicename again, which leaves only fragments of the percent-encoded ones of earlier versions.
+		$old_nicename = $this->sanitize_nicename( $user->user_nicename );
+		$is_automatic = $this->is_unusable( $user->user_nicename ) || $this->is_generated( $old_nicename, $user->display_name );
+
+		return $is_automatic && $this->is_based_on( $nicename, $old_nicename );
+	}
+
+	/**
+	 * Sanitizes a nicename the way WordPress does each time it saves the user.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access protected
+	 *
+	 * @param string $nicename The nicename.
+	 * @return string The sanitized nicename.
+	 */
+	protected function sanitize_nicename( $nicename ) {
+		return sanitize_title( sanitize_user( $nicename, true ) );
 	}
 
 	/**
@@ -139,7 +183,7 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	 * @return string The slug.
 	 */
 	public function get_slug( $display_name ) {
-		$slug = sanitize_title( sanitize_user( sanitize_title( $display_name ), true ) );
+		$slug = $this->sanitize_nicename( sanitize_title( $display_name ) );
 		$slug = trim( substr( $slug, 0, 50 ), '-' );
 
 		// Names without any Latin characters.
@@ -202,13 +246,13 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	 *
 	 * @author Konstantin Obenland
 	 * @since  7 - 24.12.2026
-	 * @access public
+	 * @access protected
 	 *
 	 * @param string $nicename     The nicename to check.
 	 * @param string $display_name The display name.
 	 * @return bool Whether the nicename was created from the display name.
 	 */
-	public function is_generated( $nicename, $display_name ) {
+	protected function is_generated( $nicename, $display_name ) {
 		// The fallback may predate a plugin that transliterates slugs.
 		return $this->is_based_on( $nicename, $this->get_slug( $display_name ) ) || $this->is_based_on( $nicename, $this->get_fallback_slug( $display_name ) );
 	}
@@ -240,21 +284,220 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	 * @param string $slug       The slug.
 	 * @param int    $user_id    ID of the user the slug is for, 0 for new users.
 	 * @param string $login_slug Slug of the user's login, which numbers must not lead to.
+	 * @param int    $suffix     Optional. The number after which to start looking.
+	 * @param array  $taken      Optional. Slugs that are about to be used, as keys.
 	 * @return string The unique slug.
 	 */
-	protected function get_unique_slug( $slug, $user_id, $login_slug ) {
+	protected function get_unique_slug( $slug, $user_id, $login_slug, $suffix = 1, $taken = array() ) {
 		global $wpdb;
 
 		$unique_slug = $slug;
-		$suffix      = 2;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		while ( ( $unique_slug === $login_slug && $slug !== $login_slug ) || $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM $wpdb->users WHERE user_nicename = %s AND ID != %d LIMIT 1", $unique_slug, $user_id ) ) ) {
-			$unique_slug = $this->add_suffix( $slug, $suffix );
+		while ( ( $unique_slug === $login_slug && $slug !== $login_slug ) || isset( $taken[ $unique_slug ] ) || $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM $wpdb->users WHERE user_nicename = %s AND ID != %d LIMIT 1", $unique_slug, $user_id ) ) ) {
 			++$suffix;
+			$unique_slug = $this->add_suffix( $slug, $suffix );
 		}
 
 		return $unique_slug;
+	}
+
+	/**
+	 * Returns the nicename an existing user should have while the plugin is active.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access public
+	 *
+	 * @param stdClass $user Row from the users table.
+	 * @return string The nicename, which may not be unique if it's a new one.
+	 */
+	public function get_display_name_nicename( $user ) {
+		if ( '' === $user->display_name ) {
+			return $user->user_nicename;
+		}
+
+		// What WordPress would make of it if the user was saved.
+		$nicename = $this->pre_user_nicename( $this->sanitize_nicename( $user->user_nicename ) );
+
+		if ( $this->is_replaceable( $nicename, $user->display_name, $user, true ) ) {
+			return $this->get_slug( $user->display_name );
+		}
+
+		return $this->is_unusable( $user->user_nicename ) ? $nicename : $user->user_nicename;
+	}
+
+	/**
+	 * Returns the nicename an existing user should have without the plugin.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access public
+	 *
+	 * @param stdClass $user Row from the users table.
+	 * @return string The nicename, which may not be unique if it's a new one.
+	 */
+	public function get_login_nicename( $user ) {
+		$slug = $this->get_login_slug( $user->user_login );
+
+		// WordPress wouldn't accept it, for example for logins like "...".
+		if ( empty( $slug ) || strlen( $slug ) > 50 ) {
+			return $user->user_nicename;
+		}
+
+		$is_automatic = $this->is_unusable( $user->user_nicename ) || $this->is_generated( $user->user_nicename, $user->display_name );
+
+		return $is_automatic ? $slug : $user->user_nicename;
+	}
+
+	/**
+	 * Checks whether a nicename is percent-encoded.
+	 *
+	 * Earlier versions stored those, but WordPress can't save them again.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access protected
+	 *
+	 * @param string $nicename The nicename.
+	 * @return bool Whether the nicename is unusable.
+	 */
+	protected function is_unusable( $nicename ) {
+		return false !== strpos( $nicename, '%' );
+	}
+
+	/**
+	 * Updates the nicenames of all users, in batches.
+	 *
+	 * Users that already have the right nicename are skipped, so if this gets interrupted, running it again updates
+	 * the rest.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access public
+	 *
+	 * @param callable $get_nicename Receives a row from the users table and returns the nicename the user should have.
+	 */
+	public function update_nicenames( $get_nicename ) {
+		global $wpdb;
+
+		$last_id        = 0;
+		$this->suffixes = array();
+
+		do {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$users = $wpdb->get_results( $wpdb->prepare( "SELECT ID, user_login, user_nicename, display_name FROM $wpdb->users WHERE ID > %d ORDER BY ID LIMIT 500", $last_id ) );
+			$slugs = array();
+
+			if ( $wpdb->last_error ) {
+				$this->stop_updating();
+			}
+
+			foreach ( $users as $user ) {
+				$last_id = (int) $user->ID;
+				$slug    = call_user_func( $get_nicename, $user );
+
+				if ( $slug !== $user->user_nicename ) {
+					$slugs[ $last_id ] = $slug;
+				}
+			}
+
+			if ( $slugs ) {
+				$this->save_nicenames( $slugs );
+			}
+		} while ( $users );
+	}
+
+	/**
+	 * Saves the nicenames of several users at once.
+	 *
+	 * Does the parts of wp_update_user() that matter for nicenames, in a fraction of the time.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access protected
+	 *
+	 * @param string[] $slugs Slugs the nicenames should be based on, keyed by user ID.
+	 */
+	protected function save_nicenames( $slugs ) {
+		global $wpdb;
+
+		$user_ids = array_keys( $slugs );
+		$id_list  = implode( ',', $user_ids );
+		$updates  = array();
+		$cases    = '';
+
+		// Leaves out the users in this batch, since they are about to give up their nicename.
+		$taken = $wpdb->get_col( $wpdb->prepare( "SELECT user_nicename FROM $wpdb->users WHERE user_nicename IN (" . implode( ',', array_fill( 0, count( $slugs ), '%s' ) ) . ") AND ID NOT IN ($id_list)", array_values( $slugs ) ) ); // phpcs:ignore WordPress.DB
+
+		if ( $wpdb->last_error ) {
+			$this->stop_updating();
+		}
+
+		// The database ignores case when it compares nicenames.
+		$taken = array_fill_keys( array_map( 'strtolower', $taken ), true );
+
+		cache_users( $user_ids );
+
+		foreach ( $slugs as $user_id => $slug ) {
+			$user     = get_userdata( $user_id );
+			$userdata = $user->to_array();
+			$nicename = $slug;
+
+			if ( isset( $taken[ $slug ] ) ) {
+				$suffix   = isset( $this->suffixes[ $slug ] ) ? $this->suffixes[ $slug ] : 1;
+				$nicename = $this->get_unique_slug( $slug, $user_id, $this->get_login_slug( $user->user_login ), $suffix, $taken );
+
+				$this->suffixes[ $slug ] = (int) substr( strrchr( $nicename, '-' ), 1 );
+			}
+
+			foreach ( _get_additional_user_keys( $user ) as $key ) {
+				$userdata[ $key ] = get_user_meta( $user_id, $key, true );
+			}
+
+			$userdata                  = add_magic_quotes( $userdata );
+			$userdata['ID']            = $user_id;
+			$userdata['user_nicename'] = $nicename;
+
+			$updates[]          = array( $user_id, $user, $userdata );
+			$taken[ $nicename ] = true;
+			$cases             .= $wpdb->prepare( ' WHEN %d THEN %s', $user_id, $nicename );
+		}
+
+		if ( false === $wpdb->query( "UPDATE $wpdb->users SET user_nicename = CASE ID $cases END WHERE ID IN ($id_list)" ) ) { // phpcs:ignore WordPress.DB
+			$this->stop_updating();
+		}
+
+		foreach ( $updates as $update ) {
+			clean_user_cache( $update[1] );
+		}
+
+		// Callbacks are likely to load the user.
+		cache_users( $user_ids );
+
+		foreach ( $updates as $update ) {
+			/** This action is documented in wp-includes/user.php */
+			do_action( 'profile_update', $update[0], $update[1], $update[2] );
+
+			// Frees up memory. WordPress only includes user meta since version 6.2.
+			clean_user_cache( $update[1] );
+			wp_cache_delete( $update[0], 'user_meta' );
+		}
+	}
+
+	/**
+	 * Ends the request after a database error, before WordPress changes the plugin's status.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access protected
+	 */
+	protected function stop_updating() {
+		wp_die(
+			esc_html__( 'WP Author Slug couldn’t update all users because of a database error. Please try again to continue where it stopped.', 'wp-author-slug' ),
+			'',
+			array( 'back_link' => true )
+		);
 	}
 
 	/**

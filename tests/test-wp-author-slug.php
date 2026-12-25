@@ -164,12 +164,14 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 	 */
 	public function test_transliteration_replaces_fallback_slug(): void {
 		$saved       = self::factory()->user->create( array( 'display_name' => 'Иван' ) );
+		$activated   = self::factory()->user->create( array( 'display_name' => 'Ива' ) );
 		$deactivated = self::factory()->user->create(
 			array(
 				'user_login'   => 'anna-login',
 				'display_name' => 'Анна',
 			)
 		);
+		$fallback    = get_userdata( $deactivated )->user_nicename;
 
 		$transliterate = static function ( string $title ): string {
 			return strtr(
@@ -185,12 +187,18 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 		add_filter( 'sanitize_title', $transliterate, 9 );
 
 		wp_update_user( array( 'ID' => $saved ) );
-		$slug = get_userdata( $saved )->user_nicename;
+		$saved_slug = get_userdata( $saved )->user_nicename;
+
+		wp_author_slug_activation();
+		$activated_slug = get_userdata( $activated )->user_nicename;
+
+		$this->set_nicename( $deactivated, $fallback );
 		wp_author_slug_deactivation();
 
 		remove_filter( 'sanitize_title', $transliterate, 9 );
 
-		$this->assertSame( 'ivan', $slug );
+		$this->assertSame( 'ivan', $saved_slug );
+		$this->assertSame( 'iva', $activated_slug );
 		$this->assertSame( 'anna-login', get_userdata( $deactivated )->user_nicename );
 	}
 
@@ -250,6 +258,11 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 		);
 
 		$this->assertSame( $user_id, $updated );
+		$this->assertSame( 'author-' . substr( md5( 'Иван' ), 0, 8 ), get_userdata( $user_id )->user_nicename );
+
+		$this->set_nicename( $user_id, sanitize_title( 'Иван' ) . $suffix );
+		wp_author_slug_activation();
+
 		$this->assertSame( 'author-' . substr( md5( 'Иван' ), 0, 8 ), get_userdata( $user_id )->user_nicename );
 	}
 
@@ -381,6 +394,79 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 
 		$user_after = get_userdata( $user_id );
 		$this->assertSame( 'jane-doe', $user_after->user_nicename );
+	}
+
+	/**
+	 * Tests that activation finds free slugs for users that want the same one, even if it's stored with capitals.
+	 */
+	public function test_activation_gives_unique_slugs(): void {
+		$other_id = self::factory()->user->create( array( 'display_name' => 'Someone Else' ) );
+		$user_ids = self::factory()->user->create_many( 2, array( 'display_name' => 'Jane Doe' ) );
+		$this->set_nicename( $other_id, 'Jane-Doe' );
+		$this->set_nicename( $user_ids[0], sanitize_title( get_userdata( $user_ids[0] )->user_login ) );
+		$this->set_nicename( $user_ids[1], sanitize_title( get_userdata( $user_ids[1] )->user_login ) );
+
+		wp_author_slug_activation();
+
+		$this->assertSame( 'jane-doe-2', get_userdata( $user_ids[0] )->user_nicename );
+		$this->assertSame( 'jane-doe-3', get_userdata( $user_ids[1] )->user_nicename );
+	}
+
+	/**
+	 * Tests that other plugins hear about every change, with the same data as from wp_update_user().
+	 */
+	public function test_activation_fires_profile_update_like_core(): void {
+		$user_id      = self::factory()->user->create( array( 'display_name' => "Jane O'Doe" ) );
+		$old_nicename = sanitize_title( get_userdata( $user_id )->user_login );
+		$calls        = array();
+
+		add_action(
+			'profile_update',
+			static function ( int $user_id, WP_User $old_user, array $userdata ) use ( &$calls ): void {
+				ksort( $userdata );
+				$calls[] = array( $old_user->user_nicename, get_userdata( $user_id )->user_nicename, $userdata );
+			},
+			10,
+			3
+		);
+
+		$this->set_nicename( $user_id, $old_nicename );
+		wp_author_slug_activation();
+
+		$this->set_nicename( $user_id, $old_nicename );
+		wp_update_user(
+			array(
+				'ID'            => $user_id,
+				'user_nicename' => 'jane-odoe',
+			)
+		);
+
+		$this->assertCount( 2, $calls );
+		$this->assertSame( array( $old_nicename, 'jane-odoe' ), array_slice( $calls[0], 0, 2 ) );
+		$this->assertSame( $calls[1], $calls[0] );
+	}
+
+	/**
+	 * Tests that a slug is free for a user if its current owner gives it up in the same batch.
+	 */
+	public function test_deactivation_reuses_slugs_that_become_free(): void {
+		$jane_id  = self::factory()->user->create(
+			array(
+				'user_login'   => 'jane-doe',
+				'display_name' => 'Al',
+			)
+		);
+		$other_id = self::factory()->user->create(
+			array(
+				'user_login'   => 'other',
+				'display_name' => 'Jane Doe',
+			)
+		);
+
+		wp_author_slug_deactivation();
+
+		$this->assertSame( 'jane-doe', get_userdata( $jane_id )->user_nicename );
+		$this->assertSame( 'other', get_userdata( $other_id )->user_nicename );
 	}
 
 	/**

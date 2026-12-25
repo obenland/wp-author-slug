@@ -65,17 +65,21 @@ Tests live in `tests/` and use the WordPress core PHPUnit harness:
 
 ### Activation/deactivation are bulk user mutations
 
-`wp_author_slug_activation()` saves **every** user on the site, which is enough for the filters below to update their `user_nicename`. `wp_author_slug_deactivation()` removes the filter and restores the nicename WordPress would have created from `user_login`, but only for nicenames that are based on the display name. `README.md` explicitly warns against using this on sites with >1000 users — keep that constraint in mind for any change that touches activation.
+`wp_author_slug_activation()` and `wp_author_slug_deactivation()` go through **every** user (on multisite, of the whole network) with `update_nicenames()`. Activation replaces nicenames that are based on the login, deactivation restores the nicename WordPress would have created from `user_login` where it is based on the display name. Everything else is kept.
+
+- This has to work on sites with 100,000 users, within one request. WP-Cron is not an option, since events of a deactivated plugin never run. `save_nicenames()` therefore writes up to 500 users per query instead of calling `wp_update_user()`, and has to do what that would have: keep nicenames unique, clear caches, and fire `profile_update` with the same arguments. Other plugins use that action to update stored author URLs. Everything per user has to come from the cache that `cache_users()` fills, without queries of its own.
+- Users that are already right are skipped, and core changes the plugin's status only after these functions return, so an interrupted run can be repeated and updates the remaining nicenames. Database errors end the request for the same reason. `profile_update` fires after a batch is written: if the request ends in between, the rest of that batch has the right nicenames but isn't announced again. That is a deliberate trade for speed, announcing each user right after writing it takes several times as long.
+- Nicenames stay as they are if WordPress wouldn't accept the slug of the login, for example for a login like `...`.
 
 ### How nicenames are chosen
 
 `Obenland_Wp_Author_Slug::wp_pre_insert_user_data()` runs for every `wp_insert_user()` and `wp_update_user()` call. It is the only core filter that has the nicename, login, and display name together. It replaces a nicename that is based on the login, or on the previous display name, and keeps everything else as chosen on purpose. There is no stored flag; `is_based_on()` compares slugs, allowing for a `-2` style suffix. A chosen slug that looks like that, such as `jane-2024` for the login `jane`, counts as automatic.
 
+- `is_replaceable()` holds the rules for both single saves and activation. `get_display_name_nicename()` feeds it what core would make of the stored nicename, so activating the plugin decides the same as saving each user. Keep it that way: change the rules there, not in either caller.
 - Core validates the nicename and makes it unique **before** this filter runs, so the plugin has to return a valid (`get_slug()`) and unique (`get_unique_slug()`) one itself.
 - Core runs stored nicenames through `sanitize_user( …, true )` on each update, which strips percent-encoded characters. Slugs must survive that, or the user can't be saved anymore. `pre_user_nicename()` returns a stand-in for nicenames that end up empty, so users with a nicename from version 6 or earlier can be saved and get a new slug.
 - If the display name has no usable characters, the slug is `author-` plus a hash of the display name. Never fall back to the login.
 - If the display name is the login, so is the slug. Otherwise check for the login first: `jane-1985` can be a login as well as a numbered slug for “Jane”.
-- Activation skips users without a display name, and those called “0”. Core considers both empty and would replace the display name with the login.
 
 ### Conflicts with pages
 
