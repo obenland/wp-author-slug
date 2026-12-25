@@ -103,16 +103,20 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 		$slug       = $this->get_slug( $data['display_name'] );
 		$login_slug = $this->get_login_slug( $user->user_login );
 
-		if ( $nicename === $slug || ( $slug === $login_slug && $this->is_based_on( $nicename, $slug ) ) ) {
+		// After a rename, a number at the end can also be what's left of the old display name.
+		$is_current = $this->is_based_on( $nicename, $slug ) && $this->get_slug( $user->display_name ) === $slug;
+
+		if ( $nicename === $slug || ( $slug === $login_slug && $is_current ) ) {
 			return $data;
 		}
 
 		$is_replaceable = $this->is_based_on( $nicename, $login_slug ) || $this->is_based_on( $nicename, self::PLACEHOLDER );
 
-		if ( ! $is_replaceable && $update && ! $this->is_based_on( $nicename, $slug ) ) {
-			// WordPress sanitized the stored nicename again, which changes the percent-encoded ones of earlier versions.
+		if ( ! $is_replaceable && $update && ! $is_current ) {
+			// WordPress sanitized the stored nicename again, which leaves only fragments of the percent-encoded ones of earlier versions.
 			$old_nicename   = sanitize_title( sanitize_user( $user->user_nicename, true ) );
-			$is_replaceable = $this->is_based_on( $nicename, $old_nicename ) && $this->is_based_on( $old_nicename, $this->get_slug( $user->display_name ) );
+			$is_automatic   = false !== strpos( $user->user_nicename, '%' ) || $this->is_generated( $old_nicename, $user->display_name );
+			$is_replaceable = $is_automatic && $this->is_based_on( $nicename, $old_nicename );
 		}
 
 		if ( $is_replaceable ) {
@@ -140,10 +144,24 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 
 		// Names without any Latin characters.
 		if ( empty( $slug ) ) {
-			$slug = 'author-' . substr( md5( $display_name ), 0, 8 );
+			$slug = $this->get_fallback_slug( $display_name );
 		}
 
 		return $slug;
+	}
+
+	/**
+	 * Returns the slug for a display name without any Latin characters.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access protected
+	 *
+	 * @param string $display_name The user's display name.
+	 * @return string The slug.
+	 */
+	protected function get_fallback_slug( $display_name ) {
+		return 'author-' . substr( md5( $display_name ), 0, 8 );
 	}
 
 	/**
@@ -177,6 +195,22 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 		}
 
 		return preg_match( '/-([1-9]\d*)$/', $nicename, $matches ) && $this->add_suffix( $slug, $matches[1] ) === $nicename;
+	}
+
+	/**
+	 * Checks whether a nicename was created from a display name.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access public
+	 *
+	 * @param string $nicename     The nicename to check.
+	 * @param string $display_name The display name.
+	 * @return bool Whether the nicename was created from the display name.
+	 */
+	public function is_generated( $nicename, $display_name ) {
+		// The fallback may predate a plugin that transliterates slugs.
+		return $this->is_based_on( $nicename, $this->get_slug( $display_name ) ) || $this->is_based_on( $nicename, $this->get_fallback_slug( $display_name ) );
 	}
 
 	/**

@@ -122,6 +122,79 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Tests that removing a number from the display name removes it from the slug.
+	 *
+	 * @dataProvider data_logins
+	 *
+	 * @param string $user_login Login name.
+	 */
+	public function test_slug_follows_display_name_that_loses_its_number( string $user_login ): void {
+		$user_id = self::factory()->user->create(
+			array(
+				'user_login'   => $user_login,
+				'display_name' => 'WordCamp 2025',
+			)
+		);
+		$this->assertSame( 'wordcamp-2025', get_userdata( $user_id )->user_nicename );
+
+		wp_update_user(
+			array(
+				'ID'           => $user_id,
+				'display_name' => 'WordCamp',
+			)
+		);
+
+		$this->assertSame( 'wordcamp', get_userdata( $user_id )->user_nicename );
+	}
+
+	/**
+	 * Logins of a user who is renamed to “WordCamp”.
+	 *
+	 * @return array[]
+	 */
+	public function data_logins(): array {
+		return array(
+			'different from the new slug' => array( 'secret-login' ),
+			'same as the new slug'        => array( 'wordcamp' ),
+		);
+	}
+
+	/**
+	 * Tests that slugs made without transliteration are replaced once a plugin adds it.
+	 */
+	public function test_transliteration_replaces_fallback_slug(): void {
+		$saved       = self::factory()->user->create( array( 'display_name' => 'Иван' ) );
+		$deactivated = self::factory()->user->create(
+			array(
+				'user_login'   => 'anna-login',
+				'display_name' => 'Анна',
+			)
+		);
+
+		$transliterate = static function ( string $title ): string {
+			return strtr(
+				$title,
+				array(
+					'И' => 'i',
+					'в' => 'v',
+					'а' => 'a',
+					'н' => 'n',
+				)
+			);
+		};
+		add_filter( 'sanitize_title', $transliterate, 9 );
+
+		wp_update_user( array( 'ID' => $saved ) );
+		$slug = get_userdata( $saved )->user_nicename;
+		wp_author_slug_deactivation();
+
+		remove_filter( 'sanitize_title', $transliterate, 9 );
+
+		$this->assertSame( 'ivan', $slug );
+		$this->assertSame( 'anna-login', get_userdata( $deactivated )->user_nicename );
+	}
+
+	/**
 	 * Tests that a nicename that was chosen on purpose is never replaced.
 	 */
 	public function test_keeps_custom_nicename(): void {
@@ -160,10 +233,14 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 
 	/**
 	 * Tests that users with a percent-encoded nicename from an earlier version can be updated again.
+	 *
+	 * @dataProvider data_suffixes
+	 *
+	 * @param string $suffix What WordPress added to the nicename to make it unique.
 	 */
-	public function test_repairs_percent_encoded_nicename(): void {
+	public function test_repairs_percent_encoded_nicename( string $suffix ): void {
 		$user_id = self::factory()->user->create( array( 'display_name' => 'Иван' ) );
-		$this->set_nicename( $user_id, sanitize_title( 'Иван' ) );
+		$this->set_nicename( $user_id, sanitize_title( 'Иван' ) . $suffix );
 
 		$updated = wp_update_user(
 			array(
@@ -174,6 +251,18 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 
 		$this->assertSame( $user_id, $updated );
 		$this->assertSame( 'author-' . substr( md5( 'Иван' ), 0, 8 ), get_userdata( $user_id )->user_nicename );
+	}
+
+	/**
+	 * Suffixes of percent-encoded nicenames.
+	 *
+	 * @return array[]
+	 */
+	public function data_suffixes(): array {
+		return array(
+			'only user with the name'   => array( '' ),
+			'second user with the name' => array( '-2' ),
+		);
 	}
 
 	/**

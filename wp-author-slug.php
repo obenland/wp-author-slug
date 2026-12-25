@@ -64,7 +64,7 @@ function wp_author_slug_deactivation() {
 		$login_slug  = $plugin->get_login_slug( $user->user_login );
 
 		// Logins like "..." don't have a slug to go back to.
-		if ( $login_slug && ( $is_unusable || $plugin->is_based_on( $user->user_nicename, $plugin->get_slug( $user->display_name ) ) ) ) {
+		if ( $login_slug && ( $is_unusable || $plugin->is_generated( $user->user_nicename, $user->display_name ) ) ) {
 			wp_update_user(
 				array(
 					'ID'            => $user->ID,
