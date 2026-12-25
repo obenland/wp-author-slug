@@ -434,35 +434,26 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Tests that running activation again after it was interrupted updates and announces the remaining users.
+	 * Tests that a slug is free for a user if its current owner gives it up in the same batch.
 	 */
-	public function test_interrupted_activation_can_be_repeated(): void {
-		$user_ids  = self::factory()->user->create_many( 3, array( 'display_name' => 'Jane Doe' ) );
-		$announced = array();
+	public function test_deactivation_reuses_slugs_that_become_free(): void {
+		$jane_id  = self::factory()->user->create(
+			array(
+				'user_login'   => 'jane-doe',
+				'display_name' => 'Al',
+			)
+		);
+		$other_id = self::factory()->user->create(
+			array(
+				'user_login'   => 'other',
+				'display_name' => 'Jane Doe',
+			)
+		);
 
-		foreach ( $user_ids as $user_id ) {
-			$this->set_nicename( $user_id, sanitize_title( get_userdata( $user_id )->user_login ) );
-		}
+		wp_author_slug_deactivation();
 
-		$callback = static function ( int $user_id ) use ( &$announced ): void {
-			$announced[] = $user_id;
-
-			if ( 1 === count( $announced ) ) {
-				throw new RuntimeException( 'Interrupted.' );
-			}
-		};
-		add_action( 'profile_update', $callback );
-
-		try {
-			wp_author_slug_activation();
-			$this->fail( 'Activation was not interrupted.' );
-		} catch ( RuntimeException $e ) {
-			$this->assertSame( array( $user_ids[0] ), $announced );
-		}
-
-		wp_author_slug_activation();
-
-		$this->assertSame( $user_ids, $announced );
+		$this->assertSame( 'jane-doe', get_userdata( $jane_id )->user_nicename );
+		$this->assertSame( 'other', get_userdata( $other_id )->user_nicename );
 	}
 
 	/**

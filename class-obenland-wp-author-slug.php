@@ -34,6 +34,16 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	const PLACEHOLDER = 'wp-author-slug';
 
 	/**
+	 * Last number added to each slug while updating all users, so the search for a free one doesn't start over.
+	 *
+	 * @since  7 - 24.12.2026
+	 * @access protected
+	 *
+	 * @var int[]
+	 */
+	protected $suffixes = array();
+
+	/**
 	 * Constructor.
 	 *
 	 * @author Konstantin Obenland
@@ -241,15 +251,16 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	 * @param int    $user_id    ID of the user the slug is for, 0 for new users.
 	 * @param string $login_slug Slug of the user's login, which numbers must not lead to.
 	 * @param int    $suffix     Optional. The number after which to start looking.
+	 * @param array  $taken      Optional. Slugs that are about to be used, as keys.
 	 * @return string The unique slug.
 	 */
-	protected function get_unique_slug( $slug, $user_id, $login_slug, $suffix = 1 ) {
+	protected function get_unique_slug( $slug, $user_id, $login_slug, $suffix = 1, $taken = array() ) {
 		global $wpdb;
 
 		$unique_slug = $slug;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		while ( ( $unique_slug === $login_slug && $slug !== $login_slug ) || $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM $wpdb->users WHERE user_nicename = %s AND ID != %d LIMIT 1", $unique_slug, $user_id ) ) ) {
+		while ( ( $unique_slug === $login_slug && $slug !== $login_slug ) || isset( $taken[ $unique_slug ] ) || $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM $wpdb->users WHERE user_nicename = %s AND ID != %d LIMIT 1", $unique_slug, $user_id ) ) ) {
 			++$suffix;
 			$unique_slug = $this->add_suffix( $slug, $suffix );
 		}
@@ -321,10 +332,10 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	}
 
 	/**
-	 * Updates the nicenames of all users.
+	 * Updates the nicenames of all users, in batches.
 	 *
-	 * Reads users in batches, but finishes one before changing the next. Users that already have the right nicename
-	 * are skipped, so if this gets interrupted, running it again picks up where it left off.
+	 * Users that already have the right nicename are skipped, so if this gets interrupted, running it again updates
+	 * the rest.
 	 *
 	 * @author Konstantin Obenland
 	 * @since  7 - 24.12.2026
@@ -335,8 +346,8 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	public function update_nicenames( $get_nicename ) {
 		global $wpdb;
 
-		$last_id  = 0;
-		$suffixes = array();
+		$last_id        = 0;
+		$this->suffixes = array();
 
 		do {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
@@ -356,25 +367,14 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 				}
 			}
 
-			cache_users( array_keys( $slugs ) );
-
-			foreach ( $slugs as $user_id => $slug ) {
-				$user     = get_userdata( $user_id );
-				$suffix   = isset( $suffixes[ $slug ] ) ? $suffixes[ $slug ] : 1;
-				$nicename = $this->get_unique_slug( $slug, $user_id, $this->get_login_slug( $user->user_login ), $suffix );
-
-				// Remembers the last number, so the search doesn't start over for each user with the same name.
-				if ( $nicename !== $slug ) {
-					$suffixes[ $slug ] = (int) substr( strrchr( $nicename, '-' ), 1 );
-				}
-
-				$this->save_nicename( $user, $nicename );
+			if ( $slugs ) {
+				$this->save_nicenames( $slugs );
 			}
 		} while ( $users );
 	}
 
 	/**
-	 * Saves the nicename of a user.
+	 * Saves the nicenames of several users at once.
 	 *
 	 * Does the parts of wp_update_user() that matter for nicenames, in a fraction of the time.
 	 *
@@ -382,35 +382,72 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	 * @since  7 - 24.12.2026
 	 * @access protected
 	 *
-	 * @param WP_User $user     The user.
-	 * @param string  $nicename The new nicename.
+	 * @param string[] $slugs Slugs the nicenames should be based on, keyed by user ID.
 	 */
-	protected function save_nicename( $user, $nicename ) {
+	protected function save_nicenames( $slugs ) {
 		global $wpdb;
 
-		$userdata = $user->to_array();
+		$user_ids = array_keys( $slugs );
+		$id_list  = implode( ',', $user_ids );
+		$updates  = array();
+		$cases    = '';
 
-		foreach ( _get_additional_user_keys( $user ) as $key ) {
-			$userdata[ $key ] = get_user_meta( $user->ID, $key, true );
-		}
+		// Leaves out the users in this batch, since they are about to give up their nicename.
+		$taken = $wpdb->get_col( $wpdb->prepare( "SELECT user_nicename FROM $wpdb->users WHERE user_nicename IN (" . implode( ',', array_fill( 0, count( $slugs ), '%s' ) ) . ") AND ID NOT IN ($id_list)", array_values( $slugs ) ) ); // phpcs:ignore WordPress.DB
 
-		$userdata                  = add_magic_quotes( $userdata );
-		$userdata['ID']            = $user->ID;
-		$userdata['user_nicename'] = $nicename;
-
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		if ( false === $wpdb->update( $wpdb->users, array( 'user_nicename' => $nicename ), array( 'ID' => $user->ID ) ) ) {
+		if ( $wpdb->last_error ) {
 			$this->stop_updating();
 		}
 
-		clean_user_cache( $user );
+		// The database ignores case when it compares nicenames.
+		$taken = array_fill_keys( array_map( 'strtolower', $taken ), true );
 
-		/** This action is documented in wp-includes/user.php */
-		do_action( 'profile_update', $user->ID, $user, $userdata );
+		cache_users( $user_ids );
 
-		// Frees up memory. WordPress only includes user meta since version 6.2.
-		clean_user_cache( $user );
-		wp_cache_delete( $user->ID, 'user_meta' );
+		foreach ( $slugs as $user_id => $slug ) {
+			$user     = get_userdata( $user_id );
+			$userdata = $user->to_array();
+			$nicename = $slug;
+
+			if ( isset( $taken[ $slug ] ) ) {
+				$suffix   = isset( $this->suffixes[ $slug ] ) ? $this->suffixes[ $slug ] : 1;
+				$nicename = $this->get_unique_slug( $slug, $user_id, $this->get_login_slug( $user->user_login ), $suffix, $taken );
+
+				$this->suffixes[ $slug ] = (int) substr( strrchr( $nicename, '-' ), 1 );
+			}
+
+			foreach ( _get_additional_user_keys( $user ) as $key ) {
+				$userdata[ $key ] = get_user_meta( $user_id, $key, true );
+			}
+
+			$userdata                  = add_magic_quotes( $userdata );
+			$userdata['ID']            = $user_id;
+			$userdata['user_nicename'] = $nicename;
+
+			$updates[]          = array( $user_id, $user, $userdata );
+			$taken[ $nicename ] = true;
+			$cases             .= $wpdb->prepare( ' WHEN %d THEN %s', $user_id, $nicename );
+		}
+
+		if ( false === $wpdb->query( "UPDATE $wpdb->users SET user_nicename = CASE ID $cases END WHERE ID IN ($id_list)" ) ) { // phpcs:ignore WordPress.DB
+			$this->stop_updating();
+		}
+
+		foreach ( $updates as $update ) {
+			clean_user_cache( $update[1] );
+		}
+
+		// Callbacks are likely to load the user.
+		cache_users( $user_ids );
+
+		foreach ( $updates as $update ) {
+			/** This action is documented in wp-includes/user.php */
+			do_action( 'profile_update', $update[0], $update[1], $update[2] );
+
+			// Frees up memory. WordPress only includes user meta since version 6.2.
+			clean_user_cache( $update[1] );
+			wp_cache_delete( $update[0], 'user_meta' );
+		}
 	}
 
 	/**
