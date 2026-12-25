@@ -80,7 +80,7 @@ Tests live in `tests/`. `tests/bootstrap.php` loads the plugin on `muplugins_loa
 
 Add new files that only development needs to `.distignore`, or they ship with the plugin.
 
-Merging a change to `README.md` or `.wordpress-org/` also starts `push-asset-readme-update.yml`, which publishes them to WordPress.org. It refuses and fails while `trunk` has code that isn’t released yet, so it’s expected to fail when a release is merged; the tag publishes everything.
+Merging a change to `README.md` or `.wordpress-org/` also starts `push-asset-readme-update.yml`, which publishes only `Tested up to:` and the assets to WordPress.org. Other readme changes go out with the next release. It publishes nothing while `Stable tag:` names a version that isn’t on WordPress.org yet; the tag publishes everything.
 
 `update-tested-up-to.yml` runs weekly: it tests against a new WordPress version, then bumps `Tested up to:` and merges that by itself.
 
