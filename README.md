@@ -5,7 +5,7 @@ Donate link: https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_i
 Requires at least: 4.9
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 6
+Stable tag: 7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -13,7 +13,7 @@ Add a layer of security and prevent your login name from being shown in the auth
 
 ## Description
 
-This plugin replaces the author slug with a sanitized version of the user's display name, no matter how a user is
+This plugin replaces the author slug with a sanitized version of the user’s display name, no matter how a user is
 created or updated. Author slugs that were chosen on purpose, for example through the REST API or WP-CLI, are kept,
 unless they consist of the login name or display name and a number, since WordPress creates such slugs itself.
 
@@ -32,7 +32,7 @@ in the author archive's URL, which works towards your friendly URLs with using y
 
 ### Why does the author slug still show the login name?
 The display name of a user is their login name until they get a first name, last name, or a different display name. As
-long as both are the same, the slug is too. It changes as soon as the user's display name does.
+long as both are the same, the slug is too. It changes as soon as the user’s display name does.
 
 ### Can I use this on a site with many users?
 Yes. Activating and deactivating the plugin updates all users at once, which took about 15 seconds for 100,000 users in
@@ -54,6 +54,7 @@ are supported: with one of those active, author slugs are transliterated as well
 * Author slugs that were chosen on purpose are no longer overwritten.
 * The warning about conflicts with pages now only appears when an author archive and a page share a URL, and goes away once that’s resolved.
 * Activating and deactivating the plugin is now safe on sites with many users.
+* Users whose display name was changed outside the profile screen while version 6 was active may keep their old author slug, because it can’t be told apart from one that was chosen on purpose. To update it, enter the old name as the nickname on the profile screen, choose it as the display name, and save. Then do the same with the current name.
 * Requires WordPress 4.9 and PHP 7.4.
 
 ### 6
@@ -104,4 +105,4 @@ are supported: with one of those active, author slugs are transliterated as well
 
 
 ## Upgrade Notice
-Hardened donate link escaping in the plugin row meta. Tested with WordPress 6.9.
+Author slugs now follow display names no matter how users are created or changed. Requires WordPress 4.9 and PHP 7.4.
