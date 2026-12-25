@@ -48,7 +48,7 @@ npx wp-env run cli --config .wp-env.tests.json \
   ./vendor/bin/phpunit -c phpunit.xml --filter test_slug_follows_display_name
 ```
 
-CI runs PHPUnit on PHP 7.4 and 8.4 against the latest WordPress, single-site and multisite. Both jobs and PHPCS, which runs on every push, are required on `trunk`. `phpunit-coverage.yml` and `playwright.yml` run on every pull request as well. Don’t add `paths:` filters under `pull_request`: a required check that never reports blocks the PR.
+CI runs PHPUnit on PHP 7.4 and 8.4 against the latest WordPress, single-site and multisite. Both jobs, the Playwright tests and PHPCS, which runs on every push, are required on `trunk`. `phpunit-coverage.yml` runs on every pull request as well. Don’t add `paths:` filters under `pull_request`: a required check that never reports blocks the PR.
 
 ## Architecture
 
