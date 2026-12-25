@@ -164,12 +164,14 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 	 */
 	public function test_transliteration_replaces_fallback_slug(): void {
 		$saved       = self::factory()->user->create( array( 'display_name' => 'Иван' ) );
+		$activated   = self::factory()->user->create( array( 'display_name' => 'Ива' ) );
 		$deactivated = self::factory()->user->create(
 			array(
 				'user_login'   => 'anna-login',
 				'display_name' => 'Анна',
 			)
 		);
+		$fallback    = get_userdata( $deactivated )->user_nicename;
 
 		$transliterate = static function ( string $title ): string {
 			return strtr(
@@ -185,12 +187,18 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 		add_filter( 'sanitize_title', $transliterate, 9 );
 
 		wp_update_user( array( 'ID' => $saved ) );
-		$slug = get_userdata( $saved )->user_nicename;
+		$saved_slug = get_userdata( $saved )->user_nicename;
+
+		wp_author_slug_activation();
+		$activated_slug = get_userdata( $activated )->user_nicename;
+
+		$this->set_nicename( $deactivated, $fallback );
 		wp_author_slug_deactivation();
 
 		remove_filter( 'sanitize_title', $transliterate, 9 );
 
-		$this->assertSame( 'ivan', $slug );
+		$this->assertSame( 'ivan', $saved_slug );
+		$this->assertSame( 'iva', $activated_slug );
 		$this->assertSame( 'anna-login', get_userdata( $deactivated )->user_nicename );
 	}
 
@@ -250,6 +258,11 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 		);
 
 		$this->assertSame( $user_id, $updated );
+		$this->assertSame( 'author-' . substr( md5( 'Иван' ), 0, 8 ), get_userdata( $user_id )->user_nicename );
+
+		$this->set_nicename( $user_id, sanitize_title( 'Иван' ) . $suffix );
+		wp_author_slug_activation();
+
 		$this->assertSame( 'author-' . substr( md5( 'Иван' ), 0, 8 ), get_userdata( $user_id )->user_nicename );
 	}
 

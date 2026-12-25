@@ -108,32 +108,66 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	 * @return array Values for the users table.
 	 */
 	public function wp_pre_insert_user_data( $data, $update, $user_id ) {
-		$user       = $update ? get_userdata( $user_id ) : (object) $data;
-		$nicename   = $data['user_nicename'];
-		$slug       = $this->get_slug( $data['display_name'] );
-		$login_slug = $this->get_login_slug( $user->user_login );
+		$user = $update ? get_userdata( $user_id ) : (object) $data;
 
-		// After a rename, a number at the end can also be what's left of the old display name.
-		$is_current = $this->is_based_on( $nicename, $slug ) && $this->get_slug( $user->display_name ) === $slug;
-
-		if ( $nicename === $slug || ( $slug === $login_slug && $is_current ) ) {
-			return $data;
-		}
-
-		$is_replaceable = $this->is_based_on( $nicename, $login_slug ) || $this->is_based_on( $nicename, self::PLACEHOLDER );
-
-		if ( ! $is_replaceable && $update && ! $is_current ) {
-			// WordPress sanitized the stored nicename again, which leaves only fragments of the percent-encoded ones of earlier versions.
-			$old_nicename   = sanitize_title( sanitize_user( $user->user_nicename, true ) );
-			$is_automatic   = false !== strpos( $user->user_nicename, '%' ) || $this->is_generated( $old_nicename, $user->display_name );
-			$is_replaceable = $is_automatic && $this->is_based_on( $nicename, $old_nicename );
-		}
-
-		if ( $is_replaceable ) {
-			$data['user_nicename'] = $this->get_unique_slug( $slug, (int) $user_id, $login_slug );
+		if ( $this->is_replaceable( $data['user_nicename'], $data['display_name'], $user, $update ) ) {
+			$data['user_nicename'] = $this->get_unique_slug( $this->get_slug( $data['display_name'] ), (int) $user_id, $this->get_login_slug( $user->user_login ) );
 		}
 
 		return $data;
+	}
+
+	/**
+	 * Checks whether a nicename should be replaced with the slug for the display name.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access protected
+	 *
+	 * @param string           $nicename     The nicename WordPress is about to save.
+	 * @param string           $display_name The display name WordPress is about to save.
+	 * @param WP_User|stdClass $user         The user as currently stored, or the data of a new user.
+	 * @param bool             $update       Whether the user exists already.
+	 * @return bool Whether the nicename should be replaced.
+	 */
+	protected function is_replaceable( $nicename, $display_name, $user, $update ) {
+		$slug       = $this->get_slug( $display_name );
+		$login_slug = $this->get_login_slug( $user->user_login );
+
+		// After a rename, a number at the end can also be what's left of the old display name.
+		$is_current = $this->is_based_on( $nicename, $slug ) && ( $user->display_name === $display_name || $this->get_slug( $user->display_name ) === $slug );
+
+		if ( $nicename === $slug || ( $slug === $login_slug && $is_current ) ) {
+			return false;
+		}
+
+		if ( $this->is_based_on( $nicename, $login_slug ) || $this->is_based_on( $nicename, self::PLACEHOLDER ) ) {
+			return true;
+		}
+
+		if ( ! $update || $is_current ) {
+			return false;
+		}
+
+		// WordPress sanitized the stored nicename again, which leaves only fragments of the percent-encoded ones of earlier versions.
+		$old_nicename = $this->sanitize_nicename( $user->user_nicename );
+		$is_automatic = $this->is_unusable( $user->user_nicename ) || $this->is_generated( $old_nicename, $user->display_name );
+
+		return $is_automatic && $this->is_based_on( $nicename, $old_nicename );
+	}
+
+	/**
+	 * Sanitizes a nicename the way WordPress does each time it saves the user.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access protected
+	 *
+	 * @param string $nicename The nicename.
+	 * @return string The sanitized nicename.
+	 */
+	protected function sanitize_nicename( $nicename ) {
+		return sanitize_title( sanitize_user( $nicename, true ) );
 	}
 
 	/**
@@ -149,7 +183,7 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	 * @return string The slug.
 	 */
 	public function get_slug( $display_name ) {
-		$slug = sanitize_title( sanitize_user( sanitize_title( $display_name ), true ) );
+		$slug = $this->sanitize_nicename( sanitize_title( $display_name ) );
 		$slug = trim( substr( $slug, 0, 50 ), '-' );
 
 		// Names without any Latin characters.
@@ -212,13 +246,13 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	 *
 	 * @author Konstantin Obenland
 	 * @since  7 - 24.12.2026
-	 * @access public
+	 * @access protected
 	 *
 	 * @param string $nicename     The nicename to check.
 	 * @param string $display_name The display name.
 	 * @return bool Whether the nicename was created from the display name.
 	 */
-	public function is_generated( $nicename, $display_name ) {
+	protected function is_generated( $nicename, $display_name ) {
 		// The fallback may predate a plugin that transliterates slugs.
 		return $this->is_based_on( $nicename, $this->get_slug( $display_name ) ) || $this->is_based_on( $nicename, $this->get_fallback_slug( $display_name ) );
 	}
@@ -283,7 +317,14 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 			return $user->user_nicename;
 		}
 
-		return $this->replace_slug( $user->user_nicename, $this->get_login_slug( $user->user_login ), $this->get_slug( $user->display_name ) );
+		// What WordPress would make of it if the user was saved.
+		$nicename = $this->pre_user_nicename( $this->sanitize_nicename( $user->user_nicename ) );
+
+		if ( $this->is_replaceable( $nicename, $user->display_name, $user, true ) ) {
+			return $this->get_slug( $user->display_name );
+		}
+
+		return $this->is_unusable( $user->user_nicename ) ? $nicename : $user->user_nicename;
 	}
 
 	/**
@@ -304,31 +345,25 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 			return $user->user_nicename;
 		}
 
-		return $this->replace_slug( $user->user_nicename, $this->get_slug( $user->display_name ), $slug );
+		$is_automatic = $this->is_unusable( $user->user_nicename ) || $this->is_generated( $user->user_nicename, $user->display_name );
+
+		return $is_automatic ? $slug : $user->user_nicename;
 	}
 
 	/**
-	 * Replaces a nicename that is based on one slug with another slug.
+	 * Checks whether a nicename is percent-encoded.
+	 *
+	 * Earlier versions stored those, but WordPress can't save them again.
 	 *
 	 * @author Konstantin Obenland
 	 * @since  7 - 24.12.2026
 	 * @access protected
 	 *
 	 * @param string $nicename The nicename.
-	 * @param string $from     The slug to replace.
-	 * @param string $to       The slug to replace it with.
-	 * @return string The new slug, or the nicename if it was chosen on purpose or is right already.
+	 * @return bool Whether the nicename is unusable.
 	 */
-	protected function replace_slug( $nicename, $from, $to ) {
-		// Slugs for logins and display names can be the same. Numbers that keep users apart stay then.
-		if ( $nicename === $to || ( $from === $to && $this->is_based_on( $nicename, $to ) ) ) {
-			return $nicename;
-		}
-
-		// Earlier versions stored percent-encoded nicenames, which WordPress can't save again.
-		$is_unusable = false !== strpos( $nicename, '%' );
-
-		return $is_unusable || $this->is_based_on( $nicename, $from ) ? $to : $nicename;
+	protected function is_unusable( $nicename ) {
+		return false !== strpos( $nicename, '%' );
 	}
 
 	/**
