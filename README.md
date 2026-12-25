@@ -108,4 +108,6 @@ are supported: with one of those active, author slugs are transliterated as well
 
 
 ## Upgrade Notice
+
+### 8
 Fixes the Donate link on the Plugins screen not being translated.
