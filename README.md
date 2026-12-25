@@ -47,6 +47,9 @@ are supported: with one of those active, author slugs are transliterated as well
 
 ## Changelog
 
+### 8
+* Fixed the Donate link on the Plugins screen not being translated.
+
 ### 7
 * New users now get an author slug from their display name, also when they’re created on the Add User screen, through the REST API, or by other plugins.
 * Author slugs now follow every change to a display name, not only those made on the profile screen.
