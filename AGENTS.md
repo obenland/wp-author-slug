@@ -65,7 +65,10 @@ Tests live in `tests/` and use the WordPress core PHPUnit harness:
 
 ### Activation/deactivation are bulk user mutations
 
-`wp_author_slug_activation()` saves **every** user on the site, which is enough for the filters below to update their `user_nicename`. `wp_author_slug_deactivation()` removes the filter and restores the nicename WordPress would have created from `user_login`, but only for nicenames that are based on the display name. `README.md` explicitly warns against using this on sites with >1000 users — keep that constraint in mind for any change that touches activation.
+`wp_author_slug_activation()` and `wp_author_slug_deactivation()` go through **every** user (on multisite, of the whole network) with `update_nicenames()`. Activation replaces nicenames that are based on the login, deactivation restores the nicename WordPress would have created from `user_login` where it is based on the display name. Everything else is kept.
+
+- This has to work on sites with 100,000 users, within one request. WP-Cron is not an option, since events of a deactivated plugin never run. `save_nicenames()` therefore writes 500 users per query instead of calling `wp_update_user()`, and has to do what that would have: keep nicenames unique, clear caches, and fire `profile_update`, which other plugins use to update stored author URLs.
+- Users that are already right are skipped, and core changes the plugin's status only after these functions return. An interrupted run can be repeated and continues where it stopped. Keep it that way.
 
 ### How nicenames are chosen
 

@@ -26,19 +26,9 @@ Obenland_Wp_Author_Slug::get_instance();
  * Only runs on activation of plugin.
  */
 function wp_author_slug_activation() {
-	$users = get_users(
-		array(
-			'blog_id' => '',
-			'fields'  => array( 'ID', 'display_name' ),
-		)
-	);
+	$plugin = Obenland_Wp_Author_Slug::get_instance();
 
-	foreach ( $users as $user ) {
-		if ( ! empty( $user->display_name ) ) {
-			// Saving a user is enough, see Obenland_Wp_Author_Slug::wp_pre_insert_user_data().
-			wp_update_user( array( 'ID' => $user->ID ) );
-		}
-	}
+	$plugin->update_nicenames( array( $plugin, 'get_display_name_nicename' ) );
 }
 register_activation_hook( __FILE__, 'wp_author_slug_activation' );
 
@@ -49,30 +39,9 @@ register_activation_hook( __FILE__, 'wp_author_slug_activation' );
  */
 function wp_author_slug_deactivation() {
 	$plugin = Obenland_Wp_Author_Slug::get_instance();
-	$users  = get_users(
-		array(
-			'blog_id' => '',
-			'fields'  => array( 'ID', 'user_login', 'user_nicename', 'display_name' ),
-		)
-	);
 
 	remove_filter( 'wp_pre_insert_user_data', array( $plugin, 'wp_pre_insert_user_data' ) );
-
-	foreach ( $users as $user ) {
-		// Earlier versions stored percent-encoded nicenames, which WordPress can't save again.
-		$is_unusable = false !== strpos( $user->user_nicename, '%' );
-		$login_slug  = $plugin->get_login_slug( $user->user_login );
-
-		// Logins like "..." don't have a slug to go back to.
-		if ( $login_slug && ( $is_unusable || $plugin->is_generated( $user->user_nicename, $user->display_name ) ) ) {
-			wp_update_user(
-				array(
-					'ID'            => $user->ID,
-					'user_nicename' => $login_slug,
-				)
-			);
-		}
-	}
+	$plugin->update_nicenames( array( $plugin, 'get_login_nicename' ) );
 
 	// Earlier versions stored conflicts.
 	delete_option( 'wp_author_slug_conflicts' );

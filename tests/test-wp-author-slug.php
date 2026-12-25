@@ -384,6 +384,44 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Tests that activation finds free slugs for users that want the same one, whether it's taken already or not yet.
+	 */
+	public function test_activation_gives_unique_slugs(): void {
+		self::factory()->user->create( array( 'display_name' => 'Jane Doe' ) );
+		$user_ids = self::factory()->user->create_many( 2, array( 'display_name' => 'Jane Doe' ) );
+		$this->set_nicename( $user_ids[0], sanitize_title( get_userdata( $user_ids[0] )->user_login ) );
+		$this->set_nicename( $user_ids[1], sanitize_title( get_userdata( $user_ids[1] )->user_login ) );
+
+		wp_author_slug_activation();
+
+		$this->assertSame( 'jane-doe-2', get_userdata( $user_ids[0] )->user_nicename );
+		$this->assertSame( 'jane-doe-3', get_userdata( $user_ids[1] )->user_nicename );
+	}
+
+	/**
+	 * Tests that activation tells other plugins about each change, so they can update stored author URLs.
+	 */
+	public function test_activation_fires_profile_update(): void {
+		$user_id = self::factory()->user->create( array( 'display_name' => 'Jane Doe' ) );
+		$changes = array();
+		$this->set_nicename( $user_id, sanitize_title( get_userdata( $user_id )->user_login ) );
+		$old_nicename = get_userdata( $user_id )->user_nicename;
+
+		add_action(
+			'profile_update',
+			static function ( int $user_id, WP_User $old_user ) use ( &$changes ): void {
+				$changes[ $user_id ] = array( $old_user->user_nicename, get_userdata( $user_id )->user_nicename );
+			},
+			10,
+			2
+		);
+
+		wp_author_slug_activation();
+
+		$this->assertSame( array( $user_id => array( $old_nicename, 'jane-doe' ) ), $changes );
+	}
+
+	/**
 	 * Tests that `wp_author_slug_deactivation` restores `user_nicename` to a
 	 * sanitized version of `user_login` for all users.
 	 */

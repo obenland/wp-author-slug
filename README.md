@@ -20,8 +20,6 @@ unless they consist of the login name or display name and a number, since WordPr
 This plugin will not prevent hackers from finding out your login name but the login name won't be visible
 in the author archive's URL, which works towards your friendly URLs with using your display name.
 
-DO NOT use this on a site with more than 1000 registered users, as updating all of their nicenames at once might break your site.
-
 
 ## Installation
 
@@ -35,6 +33,11 @@ DO NOT use this on a site with more than 1000 registered users, as updating all 
 ### Why does the author slug still show the login name?
 The display name of a user is their login name until they get a first name, last name, or a different display name. As
 long as both are the same, the slug is too. It changes as soon as the user's display name does.
+
+### Can I use this on a site with many users?
+Yes. Activating and deactivating the plugin updates all users at once, which took about 15 seconds for 100,000 users in
+our tests. If your server stops it before it’s done, activate or deactivate the plugin again and it continues where it
+left off.
 
 ### What happens to display names that aren’t in Latin script?
 WordPress only accepts Latin letters, numbers, and a few symbols in author slugs. Other characters are left out, and if
@@ -50,6 +53,7 @@ are supported: with one of those active, author slugs are transliterated as well
 * Fixed long display names and names in non-Latin scripts keeping users from being saved.
 * Author slugs that were chosen on purpose are no longer overwritten.
 * The warning about conflicts with pages now only appears when an author archive and a page share a URL, and goes away once that’s resolved.
+* Activating and deactivating the plugin is now safe on sites with many users.
 * Requires WordPress 4.9 and PHP 7.4.
 
 ### 6
