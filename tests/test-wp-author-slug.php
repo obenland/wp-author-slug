@@ -604,7 +604,7 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 	public function test_plugin_row_meta_escapes_donate_label() {
 		$malicious = '"><script>alert(1)</script>';
 		$filter    = static function ( $translation, $text, $domain ) use ( $malicious ) {
-			if ( 'obenland-wp' === $domain && 'Donate' === $text ) {
+			if ( 'wp-author-slug' === $domain && 'Donate' === $text ) {
 				return $malicious;
 			}
 			return $translation;

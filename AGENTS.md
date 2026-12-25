@@ -43,11 +43,10 @@ CI runs PHPUnit on PHP 7.4 and 8.4 against the latest WordPress, single-site and
 
 ## Architecture
 
-Three PHP files form a small inheritance chain:
+The plugin has two PHP files:
 
 - `wp-author-slug.php` — plugin bootstrap. Registers `register_activation_hook` / `register_deactivation_hook` and instantiates the singleton via `Obenland_Wp_Author_Slug::get_instance()`.
-- `class-obenland-wp-author-slug.php` — plugin logic. Hooks `pre_user_nicename` and `wp_pre_insert_user_data` (base the nicename on the display name whenever a user is saved) and `admin_notices` (surfaces slug/page conflicts).
-- `class-obenland-wp-plugins-v5.php` — base class shared by Konstantin’s plugins, with the `hook()` helper (maps hook names to method names by replacing `.` and `-` with `_`) and the donate link. Treat it as vendored code. It loads its strings under the `obenland-wp` text domain; that’s intentional.
+- `class-obenland-wp-author-slug.php` — plugin logic. Hooks `pre_user_nicename` and `wp_pre_insert_user_data` (base the nicename on the display name whenever a user is saved), `admin_notices` (surfaces slug/page conflicts), and `plugin_row_meta` (the donate link).
 
 Tests live in `tests/`. `tests/bootstrap.php` loads the plugin on `muplugins_loaded`; the WordPress test suite comes from the wp-env container, so PHPUnit doesn’t run on the host.
 

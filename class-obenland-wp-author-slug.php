@@ -8,7 +8,7 @@
 /**
  * Class Obenland_Wp_Author_Slug.
  */
-class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
+class Obenland_Wp_Author_Slug {
 
 	/**
 	 * Class instance.
@@ -34,6 +34,28 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	const PLACEHOLDER = 'wp-author-slug';
 
 	/**
+	 * The plugin's name, as used on the Plugins screen.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  1.0 - 23.03.2011
+	 * @access protected
+	 *
+	 * @var string
+	 */
+	protected $plugin_name;
+
+	/**
+	 * The donate link for the plugin.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  1.0 - 23.03.2011
+	 * @access protected
+	 *
+	 * @var string
+	 */
+	protected $donate_link = 'https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=XVPLJZ3VH4GCN';
+
+	/**
 	 * Last number added to each slug while updating all users, so the search for a free one doesn't start over.
 	 *
 	 * @since  7 - 24.12.2026
@@ -51,17 +73,12 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	 * @access public
 	 */
 	public function __construct() {
-		parent::__construct(
-			array(
-				'textdomain'     => 'wp-author-slug',
-				'plugin_path'    => __DIR__ . '/wp-author-slug.php',
-				'donate_link_id' => 'XVPLJZ3VH4GCN',
-			)
-		);
+		$this->plugin_name = plugin_basename( __DIR__ . '/wp-author-slug.php' );
 
-		$this->hook( 'pre_user_nicename' );
-		$this->hook( 'wp_pre_insert_user_data' );
-		$this->hook( 'admin_notices' );
+		add_action( 'plugins_loaded', array( $this, 'parent_plugins_loaded' ) );
+		add_filter( 'pre_user_nicename', array( $this, 'pre_user_nicename' ) );
+		add_filter( 'wp_pre_insert_user_data', array( $this, 'wp_pre_insert_user_data' ), 10, 3 );
+		add_action( 'admin_notices', array( $this, 'admin_notices' ) );
 	}
 
 	/**
@@ -75,6 +92,42 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 		}
 
 		return static::$instance;
+	}
+
+	/**
+	 * Hooks in the donate link.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  2.0.0 - 12.04.2012
+	 * @access public
+	 */
+	public function parent_plugins_loaded() {
+		add_filter( 'plugin_row_meta', array( $this, 'plugin_row_meta' ), 10, 2 );
+	}
+
+	/**
+	 * Adds a Donate link to our plugin row.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  1.0 - 23.03.2011
+	 * @access public
+	 *
+	 * @param  array  $plugin_meta Existing plugin meta.
+	 * @param  string $plugin_file Plugin slug.
+	 * @return array
+	 */
+	public function plugin_row_meta( $plugin_meta, $plugin_file ) {
+		if ( $this->plugin_name === $plugin_file ) {
+			$label         = __( 'Donate', 'wp-author-slug' );
+			$plugin_meta[] = sprintf(
+				'<a href="%1$s" target="_blank" rel="noopener noreferrer" title="%2$s">%3$s</a>',
+				esc_url( $this->donate_link ),
+				esc_attr( $label ),
+				esc_html( $label )
+			);
+		}
+
+		return $plugin_meta;
 	}
 
 	/**

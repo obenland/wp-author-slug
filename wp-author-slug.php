@@ -15,10 +15,7 @@
  * @package wp-author-slug
  */
 
-if ( ! class_exists( 'Obenland_Wp_Plugins_V5' ) ) {
-	require_once 'class-obenland-wp-plugins-v5.php';
-}
-
+// Not on plugins_loaded, which has already passed when WordPress activates the plugin.
 require_once 'class-obenland-wp-author-slug.php';
 Obenland_Wp_Author_Slug::get_instance();
 
