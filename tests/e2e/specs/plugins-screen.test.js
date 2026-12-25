@@ -1,4 +1,8 @@
 /**
+ * Tests for the Plugins screen: changing the plugin's status, and its row.
+ */
+
+/**
  * WordPress dependencies
  */
 const { test, expect } = require( '@wordpress/e2e-test-utils-playwright' );

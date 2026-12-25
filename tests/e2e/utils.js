@@ -1,4 +1,8 @@
 /**
+ * Helpers for the Playwright tests.
+ */
+
+/**
  * External dependencies
  */
 const { execFileSync } = require( 'node:child_process' );
@@ -8,6 +12,11 @@ const { execFileSync } = require( 'node:child_process' );
  */
 const { expect } = require( '@wordpress/e2e-test-utils-playwright' );
 
+/**
+ * Password of the users that setUsers() creates.
+ *
+ * @type {string}
+ */
 const PASSWORD = 'Correct-Horse-Battery-Staple-1';
 
 /**
@@ -32,7 +41,7 @@ function php( code ) {
 /**
  * Replaces all users other than the admin, and what they wrote.
  *
- * @param {Object} users Display names by username. Each user gets a post titled “Post 1”, “Post 2”, and so on.
+ * @param {Object} users Display names by username. Each user gets a post titled "Post 1", "Post 2", and so on.
  */
 function setUsers( users ) {
 	php( `

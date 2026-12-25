@@ -1,4 +1,8 @@
 /**
+ * Playwright configuration for the network.
+ */
+
+/**
  * External dependencies
  */
 const path = require( 'path' );

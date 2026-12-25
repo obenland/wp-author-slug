@@ -1,4 +1,8 @@
 /**
+ * Tests for the author slugs that users get.
+ */
+
+/**
  * WordPress dependencies
  */
 const { test, expect } = require( '@wordpress/e2e-test-utils-playwright' );

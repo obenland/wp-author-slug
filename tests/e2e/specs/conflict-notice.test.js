@@ -1,4 +1,8 @@
 /**
+ * Tests for the notice about pages with the same address as an author archive.
+ */
+
+/**
  * WordPress dependencies
  */
 const { test, expect } = require( '@wordpress/e2e-test-utils-playwright' );

@@ -1,4 +1,8 @@
 /**
+ * Tests for the plugin on a network.
+ */
+
+/**
  * WordPress dependencies
  */
 const { test, expect } = require( '@wordpress/e2e-test-utils-playwright' );
@@ -14,18 +18,6 @@ const {
 	expectAuthorSlug,
 	changePluginStatus,
 } = require( '../utils' );
-
-/**
- * Returns the author slug of a user who isn't on any site, so there is no link to look at.
- *
- * @param {string} username Username.
- * @return {string} Author slug.
- */
-function getAuthorSlug( username ) {
-	return php( `
-		echo get_user_by( 'login', '${ username }' )->user_nicename;
-	` );
-}
 
 test.describe( 'Network Admin', () => {
 	test.beforeEach( () => {
@@ -50,13 +42,22 @@ test.describe( 'Network Admin', () => {
 		await changePluginStatus( page, 'Network Deactivate' );
 
 		await expectAuthorSlug( page, 'secret-login', 'secret-login' );
-		expect( getAuthorSlug( 'secret-loner' ) ).toBe( 'secret-loner' );
+		// This user isn't on any site, so there is no link to follow.
+		expect(
+			php( `
+				echo get_user_by( 'login', 'secret-loner' )->user_nicename;
+			` )
+		).toBe( 'secret-loner' );
 
 		await page.goto( '/wp-admin/network/plugins.php' );
 		await changePluginStatus( page, 'Network Activate' );
 
 		await expectAuthorSlug( page, 'secret-login', 'jane-doe' );
-		expect( getAuthorSlug( 'secret-loner' ) ).toBe( 'john-doe' );
+		expect(
+			php( `
+				echo get_user_by( 'login', 'secret-loner' )->user_nicename;
+			` )
+		).toBe( 'john-doe' );
 	} );
 
 	test( 'the author slug follows a display name that is changed in the network’s user list', async ( {
