@@ -384,11 +384,12 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Tests that activation finds free slugs for users that want the same one, whether it's taken already or not yet.
+	 * Tests that activation finds free slugs for users that want the same one, even if it's stored with capitals.
 	 */
 	public function test_activation_gives_unique_slugs(): void {
-		self::factory()->user->create( array( 'display_name' => 'Jane Doe' ) );
+		$other_id = self::factory()->user->create( array( 'display_name' => 'Someone Else' ) );
 		$user_ids = self::factory()->user->create_many( 2, array( 'display_name' => 'Jane Doe' ) );
+		$this->set_nicename( $other_id, 'Jane-Doe' );
 		$this->set_nicename( $user_ids[0], sanitize_title( get_userdata( $user_ids[0] )->user_login ) );
 		$this->set_nicename( $user_ids[1], sanitize_title( get_userdata( $user_ids[1] )->user_login ) );
 
@@ -399,26 +400,69 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Tests that activation tells other plugins about each change, so they can update stored author URLs.
+	 * Tests that other plugins hear about every change, with the same data as from wp_update_user().
 	 */
-	public function test_activation_fires_profile_update(): void {
-		$user_id = self::factory()->user->create( array( 'display_name' => 'Jane Doe' ) );
-		$changes = array();
-		$this->set_nicename( $user_id, sanitize_title( get_userdata( $user_id )->user_login ) );
-		$old_nicename = get_userdata( $user_id )->user_nicename;
+	public function test_activation_fires_profile_update_like_core(): void {
+		$user_id      = self::factory()->user->create( array( 'display_name' => "Jane O'Doe" ) );
+		$old_nicename = sanitize_title( get_userdata( $user_id )->user_login );
+		$calls        = array();
 
 		add_action(
 			'profile_update',
-			static function ( int $user_id, WP_User $old_user ) use ( &$changes ): void {
-				$changes[ $user_id ] = array( $old_user->user_nicename, get_userdata( $user_id )->user_nicename );
+			static function ( int $user_id, WP_User $old_user, array $userdata ) use ( &$calls ): void {
+				ksort( $userdata );
+				$calls[] = array( $old_user->user_nicename, get_userdata( $user_id )->user_nicename, $userdata );
 			},
 			10,
-			2
+			3
 		);
+
+		$this->set_nicename( $user_id, $old_nicename );
+		wp_author_slug_activation();
+
+		$this->set_nicename( $user_id, $old_nicename );
+		wp_update_user(
+			array(
+				'ID'            => $user_id,
+				'user_nicename' => 'jane-odoe',
+			)
+		);
+
+		$this->assertCount( 2, $calls );
+		$this->assertSame( array( $old_nicename, 'jane-odoe' ), array_slice( $calls[0], 0, 2 ) );
+		$this->assertSame( $calls[1], $calls[0] );
+	}
+
+	/**
+	 * Tests that running activation again after it was interrupted updates and announces the remaining users.
+	 */
+	public function test_interrupted_activation_can_be_repeated(): void {
+		$user_ids  = self::factory()->user->create_many( 3, array( 'display_name' => 'Jane Doe' ) );
+		$announced = array();
+
+		foreach ( $user_ids as $user_id ) {
+			$this->set_nicename( $user_id, sanitize_title( get_userdata( $user_id )->user_login ) );
+		}
+
+		$callback = static function ( int $user_id ) use ( &$announced ): void {
+			$announced[] = $user_id;
+
+			if ( 1 === count( $announced ) ) {
+				throw new RuntimeException( 'Interrupted.' );
+			}
+		};
+		add_action( 'profile_update', $callback );
+
+		try {
+			wp_author_slug_activation();
+			$this->fail( 'Activation was not interrupted.' );
+		} catch ( RuntimeException $e ) {
+			$this->assertSame( array( $user_ids[0] ), $announced );
+		}
 
 		wp_author_slug_activation();
 
-		$this->assertSame( array( $user_id => array( $old_nicename, 'jane-doe' ) ), $changes );
+		$this->assertSame( $user_ids, $announced );
 	}
 
 	/**

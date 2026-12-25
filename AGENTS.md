@@ -67,8 +67,9 @@ Tests live in `tests/` and use the WordPress core PHPUnit harness:
 
 `wp_author_slug_activation()` and `wp_author_slug_deactivation()` go through **every** user (on multisite, of the whole network) with `update_nicenames()`. Activation replaces nicenames that are based on the login, deactivation restores the nicename WordPress would have created from `user_login` where it is based on the display name. Everything else is kept.
 
-- This has to work on sites with 100,000 users, within one request. WP-Cron is not an option, since events of a deactivated plugin never run. `save_nicenames()` therefore writes 500 users per query instead of calling `wp_update_user()`, and has to do what that would have: keep nicenames unique, clear caches, and fire `profile_update`, which other plugins use to update stored author URLs.
-- Users that are already right are skipped, and core changes the plugin's status only after these functions return. An interrupted run can be repeated and continues where it stopped. Keep it that way.
+- This has to work on sites with 100,000 users, within one request. WP-Cron is not an option, since events of a deactivated plugin never run. `save_nicename()` therefore replaces `wp_update_user()`, which takes several times as long, and has to do what that would have: clear caches and fire `profile_update` with the same arguments. Other plugins use that action to update stored author URLs.
+- Users that are already right are skipped, and core changes the plugin's status only after these functions return. An interrupted run can be repeated and continues where it stopped. This relies on writing and announcing one user before changing the next: at most the user it stopped at goes unannounced. Don't combine the updates into one query. Database errors end the request for the same reason.
+- Nicenames stay as they are if WordPress wouldn't accept the slug of the login, for example for a login like `...`.
 
 ### How nicenames are chosen
 
@@ -78,7 +79,6 @@ Tests live in `tests/` and use the WordPress core PHPUnit harness:
 - Core runs stored nicenames through `sanitize_user( …, true )` on each update, which strips percent-encoded characters. Slugs must survive that, or the user can't be saved anymore. `pre_user_nicename()` returns a stand-in for nicenames that end up empty, so users with a nicename from version 6 or earlier can be saved and get a new slug.
 - If the display name has no usable characters, the slug is `author-` plus a hash of the display name. Never fall back to the login.
 - If the display name is the login, so is the slug. Otherwise check for the login first: `jane-1985` can be a login as well as a numbered slug for “Jane”.
-- Activation skips users without a display name, and those called “0”. Core considers both empty and would replace the display name with the login.
 
 ### Conflicts with pages
 
