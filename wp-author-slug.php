@@ -61,12 +61,14 @@ function wp_author_slug_deactivation() {
 	foreach ( $users as $user ) {
 		// Earlier versions stored nicenames that WordPress can't save again.
 		$is_unusable = sanitize_user( $user->user_nicename, true ) !== $user->user_nicename;
+		$login_slug  = $plugin->get_login_slug( $user->user_login );
 
-		if ( $is_unusable || $plugin->is_based_on( $user->user_nicename, $plugin->get_slug( $user->display_name ) ) ) {
+		// Logins like "..." don't have a slug to go back to.
+		if ( $login_slug && ( $is_unusable || $plugin->is_based_on( $user->user_nicename, $plugin->get_slug( $user->display_name ) ) ) ) {
 			wp_update_user(
 				array(
 					'ID'            => $user->ID,
-					'user_nicename' => $plugin->get_login_slug( $user->user_login ),
+					'user_nicename' => $login_slug,
 				)
 			);
 		}

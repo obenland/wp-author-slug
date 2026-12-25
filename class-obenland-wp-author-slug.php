@@ -98,21 +98,25 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	 * @return array Values for the users table.
 	 */
 	public function wp_pre_insert_user_data( $data, $update, $user_id ) {
-		$user     = $update ? get_userdata( $user_id ) : (object) $data;
-		$nicename = $data['user_nicename'];
-		$slug     = $this->get_slug( $data['display_name'] );
+		$user       = $update ? get_userdata( $user_id ) : (object) $data;
+		$nicename   = $data['user_nicename'];
+		$slug       = $this->get_slug( $data['display_name'] );
+		$login_slug = $this->get_login_slug( $user->user_login );
 
-		if ( $this->is_based_on( $nicename, $slug ) ) {
+		if ( $nicename === $slug || ( $slug === $login_slug && $this->is_based_on( $nicename, $slug ) ) ) {
 			return $data;
 		}
 
-		$is_outdated = $update && $nicename === $user->user_nicename && $this->is_based_on( $nicename, $this->get_slug( $user->display_name ) );
+		$is_replaceable = $this->is_based_on( $nicename, $login_slug ) || $this->is_based_on( $nicename, self::PLACEHOLDER );
 
-		if ( $is_outdated
-			|| $this->is_based_on( $nicename, $this->get_login_slug( $user->user_login ) )
-			|| $this->is_based_on( $nicename, self::PLACEHOLDER )
-		) {
-			$data['user_nicename'] = $this->get_unique_slug( $slug, (int) $user_id );
+		if ( ! $is_replaceable && $update && ! $this->is_based_on( $nicename, $slug ) ) {
+			// WordPress sanitized the stored nicename again, which changes the percent-encoded ones of earlier versions.
+			$old_nicename   = sanitize_title( sanitize_user( $user->user_nicename, true ) );
+			$is_replaceable = $this->is_based_on( $nicename, $old_nicename ) && $this->is_based_on( $old_nicename, $this->get_slug( $user->display_name ) );
+		}
+
+		if ( $is_replaceable ) {
+			$data['user_nicename'] = $this->get_unique_slug( $slug, (int) $user_id, $login_slug );
 		}
 
 		return $data;
@@ -172,7 +176,7 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 			return true;
 		}
 
-		return preg_match( '/-(\d+)$/', $nicename, $matches ) && $this->add_suffix( $slug, $matches[1] ) === $nicename;
+		return preg_match( '/-([1-9]\d*)$/', $nicename, $matches ) && $this->add_suffix( $slug, $matches[1] ) === $nicename;
 	}
 
 	/**
@@ -199,18 +203,19 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	 * @since  7 - 24.12.2026
 	 * @access protected
 	 *
-	 * @param string $slug    The slug.
-	 * @param int    $user_id ID of the user the slug is for, 0 for new users.
+	 * @param string $slug       The slug.
+	 * @param int    $user_id    ID of the user the slug is for, 0 for new users.
+	 * @param string $login_slug Slug of the user's login, which numbers must not lead to.
 	 * @return string The unique slug.
 	 */
-	protected function get_unique_slug( $slug, $user_id ) {
+	protected function get_unique_slug( $slug, $user_id, $login_slug ) {
 		global $wpdb;
 
 		$unique_slug = $slug;
 		$suffix      = 2;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		while ( $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM $wpdb->users WHERE user_nicename = %s AND ID != %d LIMIT 1", $unique_slug, $user_id ) ) ) {
+		while ( ( $unique_slug === $login_slug && $slug !== $login_slug ) || $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM $wpdb->users WHERE user_nicename = %s AND ID != %d LIMIT 1", $unique_slug, $user_id ) ) ) {
 			$unique_slug = $this->add_suffix( $slug, $suffix );
 			++$suffix;
 		}

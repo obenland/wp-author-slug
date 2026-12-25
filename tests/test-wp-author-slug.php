@@ -79,6 +79,27 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Tests that a login that looks like a numbered version of the display name slug is not kept or generated.
+	 */
+	public function test_replaces_login_that_is_display_name_and_number(): void {
+		$first  = self::factory()->user->create(
+			array(
+				'user_login'   => 'jane-1985',
+				'display_name' => 'Jane',
+			)
+		);
+		$second = self::factory()->user->create(
+			array(
+				'user_login'   => 'jane-2',
+				'display_name' => 'Jane',
+			)
+		);
+
+		$this->assertSame( 'jane', get_userdata( $first )->user_nicename );
+		$this->assertSame( 'jane-3', get_userdata( $second )->user_nicename );
+	}
+
+	/**
 	 * Tests that the slug follows the display name, however the user is updated.
 	 */
 	public function test_slug_follows_display_name(): void {
@@ -153,6 +174,39 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 
 		$this->assertSame( $user_id, $updated );
 		$this->assertSame( 'author-' . substr( md5( 'Иван' ), 0, 8 ), get_userdata( $user_id )->user_nicename );
+	}
+
+	/**
+	 * Tests that a partly percent-encoded nicename from an earlier version follows the display name right away.
+	 */
+	public function test_renaming_replaces_percent_encoded_nicename(): void {
+		$user_id = self::factory()->user->create( array( 'display_name' => 'Иван Smith' ) );
+		$this->set_nicename( $user_id, sanitize_title( 'Иван Smith' ) );
+
+		wp_update_user(
+			array(
+				'ID'           => $user_id,
+				'display_name' => 'Ivan Petrov',
+			)
+		);
+
+		$this->assertSame( 'ivan-petrov', get_userdata( $user_id )->user_nicename );
+	}
+
+	/**
+	 * Tests that deactivation leaves the slug alone if there is none for the login.
+	 */
+	public function test_deactivation_keeps_nicename_if_login_has_no_slug(): void {
+		$user_id = self::factory()->user->create(
+			array(
+				'user_login'   => '...',
+				'display_name' => 'Jane Doe',
+			)
+		);
+
+		wp_author_slug_deactivation();
+
+		$this->assertSame( 'jane-doe', get_userdata( $user_id )->user_nicename );
 	}
 
 	/**

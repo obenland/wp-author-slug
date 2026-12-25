@@ -4,6 +4,7 @@ Tags: security, slug, author, author archive, url
 Donate link: https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=XVPLJZ3VH4GCN
 Requires at least: 4.9
 Tested up to: 7.2
+Requires PHP: 7.4
 Stable tag: 6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -13,7 +14,8 @@ Add a layer of security and prevent your login name from being shown in the auth
 ## Description
 
 This plugin replaces the author slug with a sanitized version of the user's display name, no matter how a user is
-created or updated. Author slugs that were chosen on purpose, for example through the REST API or WP-CLI, are kept.
+created or updated. Author slugs that were chosen on purpose, for example through the REST API or WP-CLI, are kept,
+unless they consist of the login name or display name and a number, since WordPress creates such slugs itself.
 
 This plugin will not prevent hackers from finding out your login name but the login name won't be visible
 in the author archive's URL, which works towards your friendly URLs with using your display name.
@@ -48,7 +50,7 @@ are supported: with one of those active, author slugs are transliterated as well
 * Fixed long display names and names in non-Latin scripts keeping users from being saved.
 * Author slugs that were chosen on purpose are no longer overwritten.
 * The warning about conflicts with pages now only appears when an author archive and a page share a URL, and goes away once that’s resolved.
-* Requires WordPress 4.9.
+* Requires WordPress 4.9 and PHP 7.4.
 
 ### 6
 * Escaped donate link output in `plugin_row_meta` to harden against malformed URLs.

@@ -69,12 +69,13 @@ Tests live in `tests/` and use the WordPress core PHPUnit harness:
 
 ### How nicenames are chosen
 
-`Obenland_Wp_Author_Slug::wp_pre_insert_user_data()` runs for every `wp_insert_user()` and `wp_update_user()` call. It is the only core filter that has the nicename, login, and display name together. It replaces a nicename that is based on the login, or on the previous display name, and keeps everything else as chosen on purpose. There is no stored flag; `is_based_on()` compares slugs, allowing for a `-2` style suffix.
+`Obenland_Wp_Author_Slug::wp_pre_insert_user_data()` runs for every `wp_insert_user()` and `wp_update_user()` call. It is the only core filter that has the nicename, login, and display name together. It replaces a nicename that is based on the login, or on the previous display name, and keeps everything else as chosen on purpose. There is no stored flag; `is_based_on()` compares slugs, allowing for a `-2` style suffix. A chosen slug that looks like that, such as `jane-2024` for the login `jane`, counts as automatic.
 
 - Core validates the nicename and makes it unique **before** this filter runs, so the plugin has to return a valid (`get_slug()`) and unique (`get_unique_slug()`) one itself.
 - Core runs stored nicenames through `sanitize_user( …, true )` on each update, which strips percent-encoded characters. Slugs must survive that, or the user can't be saved anymore. `pre_user_nicename()` returns a stand-in for nicenames that end up empty, so users with a nicename from version 6 or earlier can be saved and get a new slug.
 - If the display name has no usable characters, the slug is `author-` plus a hash of the display name. Never fall back to the login.
-- If the display name is the login, so is the slug.
+- If the display name is the login, so is the slug. Otherwise check for the login first: `jane-1985` can be a login as well as a numbered slug for “Jane”.
+- Activation skips users without a display name, and those called “0”. Core considers both empty and would replace the display name with the login.
 
 ### Conflicts with pages
 
