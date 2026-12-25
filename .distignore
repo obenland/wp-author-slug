@@ -13,6 +13,7 @@
 .gitignore
 .nvmrc
 .wp-env.json
+.wp-env.multisite.json
 .wp-env.tests.json
 AGENTS.md
 CLAUDE.md
@@ -21,3 +22,5 @@ composer.lock
 package.json
 package-lock.json
 phpunit.xml
+playwright.config.js
+playwright.multisite.config.js

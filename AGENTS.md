@@ -22,8 +22,17 @@ npm run start:tests
 npm run test-php
 npm run test-php-multisite
 
-# Development site with the plugin active (port 8888)
+# Both with coverage. Fails if they leave out a line of the plugin
+npm run start:tests -- --xdebug=coverage
+npm run test-php-coverage
+
+# Development site with the plugin active (port 8888), and Playwright tests on it
 npm run start
+npm run test-e2e
+
+# The same with a network (port 8890)
+npm run start:multisite
+npm run test-e2e-multisite
 
 # WordPress Coding Standards, as in CI
 vendor/bin/phpcs --standard=WordPress --extensions=php --ignore="node_modules,vendor" .
@@ -39,7 +48,7 @@ npx wp-env run cli --config .wp-env.tests.json \
   ./vendor/bin/phpunit -c phpunit.xml --filter test_slug_follows_display_name
 ```
 
-CI runs PHPUnit on PHP 7.4 and 8.4 against the latest WordPress, single-site and multisite. Both jobs and PHPCS, which runs on every push, are required on `trunk`. Don’t add `paths:` filters under `pull_request` in `phpunit.yml`: a required check that never reports blocks the PR.
+CI runs PHPUnit on PHP 7.4 and 8.4 against the latest WordPress, single-site and multisite. Both jobs and PHPCS, which runs on every push, are required on `trunk`. `phpunit-coverage.yml` and `playwright.yml` run on every pull request as well. Don’t add `paths:` filters under `pull_request`: a required check that never reports blocks the PR.
 
 ## Architecture
 
@@ -48,7 +57,9 @@ The plugin has two PHP files:
 - `wp-author-slug.php` — plugin bootstrap. Registers `register_activation_hook` / `register_deactivation_hook` and instantiates the singleton via `Obenland_Wp_Author_Slug::get_instance()`.
 - `class-obenland-wp-author-slug.php` — plugin logic. Hooks `pre_user_nicename` and `wp_pre_insert_user_data` (base the nicename on the display name whenever a user is saved), `admin_notices` (surfaces slug/page conflicts), and `plugin_row_meta` (the donate link).
 
-Tests live in `tests/`. `tests/bootstrap.php` loads the plugin on `muplugins_loaded`; the WordPress test suite comes from the wp-env container, so PHPUnit doesn’t run on the host.
+Tests live in `tests/`. `tests/bootstrap.php` loads the plugin on `muplugins_loaded`; the WordPress test suite comes from the wp-env container, so PHPUnit doesn’t run on the host. The bootstrap also measures the lines that run while the plugin loads, which PHPUnit leaves out.
+
+Each feature has a Playwright test in `tests/e2e/`; add one with every new feature. `specs/` runs on the development site, `multisite/` on the network. The helpers in `tests/e2e/utils.js` replace **all** users other than `admin`.
 
 ### Activation/deactivation are bulk user mutations
 
@@ -81,7 +92,7 @@ Add new files that only development needs to `.distignore`, or they ship with th
 
 Merging a change to `README.md` or `.wordpress-org/` also starts `push-asset-readme-update.yml`, which publishes only `Tested up to:` and the assets to WordPress.org. Other readme changes go out with the next release. It publishes nothing while `Stable tag:` names a version that isn’t on WordPress.org yet; the tag publishes everything.
 
-`update-tested-up-to.yml` runs weekly: it tests against a new WordPress version, then bumps `Tested up to:` and merges that by itself.
+`update-tested-up-to.yml` runs weekly: it runs PHPUnit and Playwright, on a single site and on a network, against a new WordPress version, then bumps `Tested up to:` and merges that by itself.
 
 ## Conventions
 

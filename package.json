@@ -30,12 +30,18 @@
 		"format": "wp-scripts format",
 		"start": "wp-env start",
 		"start:tests": "wp-env start --config .wp-env.tests.json",
+		"start:multisite": "wp-env start --config .wp-env.multisite.json",
 		"stop": "wp-env stop",
 		"stop:tests": "wp-env stop --config .wp-env.tests.json",
+		"stop:multisite": "wp-env stop --config .wp-env.multisite.json",
 		"destroy": "wp-env destroy",
 		"destroy:tests": "wp-env destroy --config .wp-env.tests.json",
+		"destroy:multisite": "wp-env destroy --config .wp-env.multisite.json",
 		"test": "npm run test-php",
 		"test-php": "wp-env run cli --config .wp-env.tests.json --env-cwd=/var/www/html/wp-content/plugins/wp-author-slug composer test",
-		"test-php-multisite": "wp-env run cli --config .wp-env.tests.json --env-cwd=/var/www/html/wp-content/plugins/wp-author-slug composer test-multisite"
+		"test-php-multisite": "wp-env run cli --config .wp-env.tests.json --env-cwd=/var/www/html/wp-content/plugins/wp-author-slug composer test-multisite",
+		"test-php-coverage": "wp-env run cli --config .wp-env.tests.json --env-cwd=/var/www/html/wp-content/plugins/wp-author-slug composer test-coverage",
+		"test-e2e": "wp-scripts test-playwright",
+		"test-e2e-multisite": "wp-scripts test-playwright --config playwright.multisite.config.js --wp-env-config=.wp-env.multisite.json"
 	}
 }

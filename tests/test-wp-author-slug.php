@@ -24,12 +24,13 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Returns the admin notice as seen on the Plugins screen.
+	 * Returns the admin notice as seen on a screen.
 	 *
+	 * @param string $screen_id Optional. The screen's ID.
 	 * @return string The notice's markup.
 	 */
-	private function get_notice(): string {
-		set_current_screen( 'plugins' );
+	private function get_notice( string $screen_id = 'plugins' ): string {
+		set_current_screen( $screen_id );
 
 		return get_echo( array( Obenland_Wp_Author_Slug::get_instance(), 'admin_notices' ) );
 	}
@@ -376,6 +377,138 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Creates a page and an author archive at /author/about-us/, and logs in an administrator.
+	 *
+	 * @return int ID of the page.
+	 */
+	private function create_conflict(): int {
+		$this->set_permalink_structure( '/%postname%/' );
+
+		$admin_id = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		wp_set_current_user( $admin_id );
+
+		// On multisite the `edit_users` cap is restricted to super admins.
+		if ( is_multisite() ) {
+			grant_super_admin( $admin_id );
+		}
+
+		self::factory()->user->create( array( 'display_name' => 'About Us' ) );
+
+		return self::factory()->post->create(
+			array(
+				'post_type'   => 'page',
+				'post_name'   => 'about-us',
+				'post_parent' => self::factory()->post->create(
+					array(
+						'post_type' => 'page',
+						'post_name' => 'author',
+					)
+				),
+			)
+		);
+	}
+
+	/**
+	 * Tests that pages below /author/ can conflict, until either URL changes.
+	 */
+	public function test_conflict_notice_for_pages_below_the_author_base(): void {
+		$page_id = $this->create_conflict();
+		$this->assertStringContainsString( '<code>about-us</code>', $this->get_notice() );
+
+		$link_with_id = static function ( string $link, int $author_id ): string {
+			return home_url( "/author/{$author_id}/" );
+		};
+		self::factory()->user->create( array( 'display_name' => 'Author' ) ); // The parent page's slug.
+		add_filter( 'author_link', $link_with_id, 10, 2 );
+		$notice = $this->get_notice();
+		remove_filter( 'author_link', $link_with_id );
+		$this->assertSame( '', $notice, 'Author links have the ID instead of the slug.' );
+
+		$this->set_permalink_structure( '' );
+		$this->assertSame( '', $this->get_notice(), 'Plain permalinks have no slugs.' );
+
+		$this->set_permalink_structure( '/%postname%/' );
+		wp_trash_post( $page_id );
+		$this->assertSame( '', $this->get_notice(), 'The page is gone.' );
+	}
+
+	/**
+	 * Tests that the conflict notice only shows to people who can change users, and where they work with them.
+	 */
+	public function test_conflict_notice_only_shows_to_people_who_can_resolve_it(): void {
+		$this->create_conflict();
+
+		$this->assertStringContainsString( '<code>about-us</code>', $this->get_notice( 'users' ) );
+		$this->assertSame( '', $this->get_notice( 'options-general' ) );
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$this->assertSame( '', $this->get_notice( 'edit-page' ) );
+	}
+
+	/**
+	 * Tests that a database error stops the activation with a message, and that activating again finishes it.
+	 *
+	 * @dataProvider data_database_errors
+	 *
+	 * @param string $table         Definition of the damaged table that takes the place of the users table.
+	 * @param bool   $after_reading Whether that happens only after the users were read.
+	 */
+	public function test_database_error_stops_activation( string $table, bool $after_reading ): void {
+		global $wpdb;
+
+		$user_id = self::factory()->user->create( array( 'display_name' => 'Jane Doe' ) );
+		$login   = get_userdata( $user_id )->user_login;
+		$this->set_nicename( $user_id, $login );
+
+		$damage = static function ( string $title = '' ) use ( $wpdb, $table ): string {
+			$wpdb->query( "CREATE TEMPORARY TABLE IF NOT EXISTS $wpdb->users $table" ); // phpcs:ignore WordPress.DB
+			return $title;
+		};
+
+		$suppress = $wpdb->suppress_errors();
+		$message  = '';
+
+		if ( $after_reading ) {
+			add_filter( 'sanitize_title', $damage );
+		} else {
+			$damage();
+		}
+
+		try {
+			wp_author_slug_activation();
+		} catch ( WPDieException $exception ) {
+			$message = $exception->getMessage();
+		}
+
+		remove_filter( 'sanitize_title', $damage );
+		$wpdb->query( "DROP TEMPORARY TABLE $wpdb->users" ); // phpcs:ignore WordPress.DB
+		$wpdb->suppress_errors( $suppress );
+		clean_user_cache( $user_id );
+
+		$this->assertStringContainsString( 'couldn’t update all users because of a database error', $message );
+		$this->assertSame( $login, get_userdata( $user_id )->user_nicename );
+
+		wp_author_slug_activation();
+
+		$this->assertSame( 'jane-doe', get_userdata( $user_id )->user_nicename );
+	}
+
+	/**
+	 * Users tables that fail in different places.
+	 *
+	 * @return array[]
+	 */
+	public function data_database_errors(): array {
+		global $wpdb;
+
+		return array(
+			'reading users'       => array( '( ID int )', false ),
+			'looking for a slug'  => array( '( ID int )', true ),
+			'saving the new slug' => array( "( CHECK ( user_nicename = user_login ) ) SELECT * FROM $wpdb->users", false ),
+		);
+	}
+
+	/**
 	 * Tests that `wp_author_slug_activation` rewrites `user_nicename` to a
 	 * sanitized version of `display_name` for users with one.
 	 */
@@ -481,6 +614,8 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 			)
 		);
 
+		update_option( 'wp_author_slug_conflicts', array( 'From version 6' ) );
+
 		// First activate to set the display-name-based nicename.
 		wp_author_slug_activation();
 		$user_after_activate = get_userdata( $user_id );
@@ -493,6 +628,29 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 
 		$user_after_deactivate = get_userdata( $user_id );
 		$this->assertSame( 'janedoe', $user_after_deactivate->user_nicename );
+		$this->assertFalse( get_option( 'wp_author_slug_conflicts' ) );
+	}
+
+	/**
+	 * Tests that the login stays the nicename if another plugin saves the user during the deactivation.
+	 */
+	public function test_deactivation_survives_other_plugins_saving_users(): void {
+		$user_id = self::factory()->user->create(
+			array(
+				'user_login'   => 'janedoe',
+				'display_name' => 'Jane Doe',
+			)
+		);
+
+		$save_user = static function ( int $user_id ) use ( &$save_user ): void {
+			remove_action( 'profile_update', $save_user );
+			wp_update_user( array( 'ID' => $user_id ) );
+		};
+		add_action( 'profile_update', $save_user );
+
+		wp_author_slug_deactivation();
+
+		$this->assertSame( 'janedoe', get_userdata( $user_id )->user_nicename );
 	}
 
 	/**
@@ -514,7 +672,7 @@ class Test_WP_Author_Slug extends WP_UnitTestCase {
 		 * so write the empty value directly to bypass that guard.
 		 */
 		$wpdb->update( $wpdb->users, array( 'display_name' => '' ), array( 'ID' => $user_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		clean_user_cache( $user_id );
+		$this->set_nicename( $user_id, 'emptydisplay' );
 
 		$nicename_before = get_userdata( $user_id )->user_nicename;
 
