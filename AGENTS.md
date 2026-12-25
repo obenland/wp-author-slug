@@ -45,7 +45,7 @@ npm run test-php-multisite  # PHPUnit multisite
 To run a single test, append the PHPUnit `--filter` flag through the wp-env wrapper:
 
 ```bash
-npm run test-php -- --filter test_pre_user_nicename_overrides_with_display_name
+npm run test-php -- --filter test_slug_follows_display_name
 ```
 
 CI runs both `wpcs.yml` (PHPCS, **`continue-on-error: true` + `cs2pr` annotations** — violations surface as PR annotations but do not block merges) and `phpunit.yml` (PHP 7.4 + 8.4 matrix against WP latest, single-site **and** multisite).
@@ -55,7 +55,7 @@ CI runs both `wpcs.yml` (PHPCS, **`continue-on-error: true` + `cs2pr` annotation
 Three PHP files form a small inheritance chain:
 
 - `wp-author-slug.php` — plugin bootstrap. Registers `register_activation_hook` / `register_deactivation_hook` and instantiates the singleton via `Obenland_Wp_Author_Slug::get_instance()`.
-- `class-obenland-wp-author-slug.php` — plugin logic. Hooks `pre_user_nicename` (overwrites nicename whenever a user is saved with a `display_name` in the request) and `admin_notices` (surfaces stored slug/page conflicts).
+- `class-obenland-wp-author-slug.php` — plugin logic. Hooks `pre_user_nicename` and `wp_pre_insert_user_data` (base the nicename on the display name whenever a user is saved) and `admin_notices` (surfaces slug/page conflicts).
 - `class-obenland-wp-plugins-v5.php` — Konstantin's reusable base class for his plugins. Provides the `hook()` helper (auto-maps WP hook names to method names by replacing `.`/`-` with `_`), donate-link plumbing, `donate_box`, and `feed_box`. Treat it as vendored utility code — changes here affect the inheritance contract, but it is rarely the right place to add plugin-specific behavior. Note the parent always loads its strings under the `obenland-wp` text domain even though the plugin's text domain is `wp-author-slug`.
 
 Tests live in `tests/` and use the WordPress core PHPUnit harness:
@@ -65,13 +65,21 @@ Tests live in `tests/` and use the WordPress core PHPUnit harness:
 
 ### Activation/deactivation are bulk user mutations
 
-`wp_author_slug_activation()` iterates **every** user on the site and rewrites `user_nicename` to `sanitize_title( display_name )`. `wp_author_slug_deactivation()` restores it to `sanitize_title( user_login )`. The `readme.txt` explicitly warns against using this on sites with >1000 users — keep that constraint in mind for any change that touches activation.
+`wp_author_slug_activation()` saves **every** user on the site, which is enough for the filters below to update their `user_nicename`. `wp_author_slug_deactivation()` removes the filter and restores the nicename WordPress would have created from `user_login`, but only for nicenames that are based on the display name. `README.md` explicitly warns against using this on sites with >1000 users — keep that constraint in mind for any change that touches activation.
 
-During activation, slugs that collide with an existing page (`get_page_by_path()`) are recorded in the `wp_author_slug_conflicts` option. The `admin_notices` handler renders these to users with the `edit_users` capability and instructs them to fix the page slug then deactivate/reactivate (the option is only cleared on deactivation).
+### How nicenames are chosen
 
-### The `pre_user_nicename` filter trusts `$_REQUEST['display_name']`
+`Obenland_Wp_Author_Slug::wp_pre_insert_user_data()` runs for every `wp_insert_user()` and `wp_update_user()` call. It is the only core filter that has the nicename, login, and display name together. It replaces a nicename that is based on the login, or on the previous display name, and keeps everything else as chosen on purpose. There is no stored flag; `is_based_on()` compares slugs, allowing for a `-2` style suffix. A chosen slug that looks like that, such as `jane-2024` for the login `jane`, counts as automatic.
 
-`Obenland_Wp_Author_Slug::pre_user_nicename()` reads `$_REQUEST['display_name']` directly (with `phpcs:ignore` for nonce + sanitization) and runs `sanitize_title()` on it. Keep this behavior intact when modifying — WP's profile-update flow is the intended caller, and stripping the ignore comments will trip CI.
+- Core validates the nicename and makes it unique **before** this filter runs, so the plugin has to return a valid (`get_slug()`) and unique (`get_unique_slug()`) one itself.
+- Core runs stored nicenames through `sanitize_user( …, true )` on each update, which strips percent-encoded characters. Slugs must survive that, or the user can't be saved anymore. `pre_user_nicename()` returns a stand-in for nicenames that end up empty, so users with a nicename from version 6 or earlier can be saved and get a new slug.
+- If the display name has no usable characters, the slug is `author-` plus a hash of the display name. Never fall back to the login.
+- If the display name is the login, so is the slug. Otherwise check for the login first: `jane-1985` can be a login as well as a numbered slug for “Jane”.
+- Activation skips users without a display name, and those called “0”. Core considers both empty and would replace the display name with the login.
+
+### Conflicts with pages
+
+`get_conflicts()` compares the current page and author URLs each time the notice may be shown; nothing is stored. With the default `/author/` base, only children of a page called `author` can conflict. The notice is limited to the Dashboard, Plugins, Users, and Pages screens, to people with the `edit_users` capability. The `wp_author_slug_conflicts` option is a leftover from version 6 and only gets deleted.
 
 ## Release / deploy flow
 

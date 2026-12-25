@@ -2,8 +2,9 @@
 Contributors: obenland
 Tags: security, slug, author, author archive, url
 Donate link: https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=XVPLJZ3VH4GCN
-Requires at least: 3.0
+Requires at least: 4.9
 Tested up to: 7.2
+Requires PHP: 7.4
 Stable tag: 6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -12,7 +13,9 @@ Add a layer of security and prevent your login name from being shown in the auth
 
 ## Description
 
-This plugin replaces the author slug with a sanitized version of the user's display name.
+This plugin replaces the author slug with a sanitized version of the user's display name, no matter how a user is
+created or updated. Author slugs that were chosen on purpose, for example through the REST API or WP-CLI, are kept,
+unless they consist of the login name or display name and a number, since WordPress creates such slugs itself.
 
 This plugin will not prevent hackers from finding out your login name but the login name won't be visible
 in the author archive's URL, which works towards your friendly URLs with using your display name.
@@ -27,7 +30,27 @@ DO NOT use this on a site with more than 1000 registered users, as updating all 
 3. Activate the plugin through the 'Plugins' menu in WordPress.
 
 
+## Frequently Asked Questions
+
+### Why does the author slug still show the login name?
+The display name of a user is their login name until they get a first name, last name, or a different display name. As
+long as both are the same, the slug is too. It changes as soon as the user's display name does.
+
+### What happens to display names that aren’t in Latin script?
+WordPress only accepts Latin letters, numbers, and a few symbols in author slugs. Other characters are left out, and if
+nothing remains, the slug becomes “author-” and a short code, like “author-acd41b5f”. Plugins that transliterate slugs
+are supported: with one of those active, author slugs are transliterated as well.
+
+
 ## Changelog
+
+### 7
+* New users now get an author slug from their display name, also when they’re created on the Add User screen, through the REST API, or by other plugins.
+* Author slugs now follow every change to a display name, not only those made on the profile screen.
+* Fixed long display names and names in non-Latin scripts keeping users from being saved.
+* Author slugs that were chosen on purpose are no longer overwritten.
+* The warning about conflicts with pages now only appears when an author archive and a page share a URL, and goes away once that’s resolved.
+* Requires WordPress 4.9 and PHP 7.4.
 
 ### 6
 * Escaped donate link output in `plugin_row_meta` to harden against malformed URLs.

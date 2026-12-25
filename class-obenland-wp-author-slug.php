@@ -22,6 +22,18 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	public static $instance;
 
 	/**
+	 * Stand-in for nicenames WordPress would reject as empty.
+	 *
+	 * Never stored: wp_pre_insert_user_data() replaces it before the user is saved.
+	 *
+	 * @since  7 - 24.12.2026
+	 * @access public
+	 *
+	 * @var string
+	 */
+	const PLACEHOLDER = 'wp-author-slug';
+
+	/**
 	 * Constructor.
 	 *
 	 * @author Konstantin Obenland
@@ -38,6 +50,7 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 		);
 
 		$this->hook( 'pre_user_nicename' );
+		$this->hook( 'wp_pre_insert_user_data' );
 		$this->hook( 'admin_notices' );
 	}
 
@@ -55,23 +68,260 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	}
 
 	/**
-	 * Overwrites the user's nicename with the user's display name.
+	 * Keeps WordPress from rejecting a user over an empty nicename.
 	 *
-	 * Runs every time a user is created or updated.
+	 * Nicenames in non-Latin scripts are empty once WordPress has sanitized them.
 	 *
 	 * @author Konstantin Obenland
 	 * @since  1.0 - 19.02.2011
 	 * @access public
 	 *
-	 * @param string $name The default nicename.
-	 * @return string The sanitized nicename.
+	 * @param string $name The sanitized nicename.
+	 * @return string The nicename, or a stand-in if it is empty.
 	 */
 	public function pre_user_nicename( $name ) {
-		if ( ! empty( $_REQUEST['display_name'] ) ) { //phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			$name = sanitize_title( $_REQUEST['display_name'] ); //phpcs:ignore WordPress.Security
+		return empty( $name ) ? self::PLACEHOLDER : $name;
+	}
+
+	/**
+	 * Bases the user's nicename on their display name.
+	 *
+	 * Runs every time a user is created or updated. Nicenames that were chosen on purpose are kept.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access public
+	 *
+	 * @param array    $data    Values for the users table.
+	 * @param bool     $update  Whether the user is being updated rather than created.
+	 * @param int|null $user_id ID of the user being updated, or null for new users.
+	 * @return array Values for the users table.
+	 */
+	public function wp_pre_insert_user_data( $data, $update, $user_id ) {
+		$user       = $update ? get_userdata( $user_id ) : (object) $data;
+		$nicename   = $data['user_nicename'];
+		$slug       = $this->get_slug( $data['display_name'] );
+		$login_slug = $this->get_login_slug( $user->user_login );
+
+		// After a rename, a number at the end can also be what's left of the old display name.
+		$is_current = $this->is_based_on( $nicename, $slug ) && $this->get_slug( $user->display_name ) === $slug;
+
+		if ( $nicename === $slug || ( $slug === $login_slug && $is_current ) ) {
+			return $data;
 		}
 
-		return $name;
+		$is_replaceable = $this->is_based_on( $nicename, $login_slug ) || $this->is_based_on( $nicename, self::PLACEHOLDER );
+
+		if ( ! $is_replaceable && $update && ! $is_current ) {
+			// WordPress sanitized the stored nicename again, which leaves only fragments of the percent-encoded ones of earlier versions.
+			$old_nicename   = sanitize_title( sanitize_user( $user->user_nicename, true ) );
+			$is_automatic   = false !== strpos( $user->user_nicename, '%' ) || $this->is_generated( $old_nicename, $user->display_name );
+			$is_replaceable = $is_automatic && $this->is_based_on( $nicename, $old_nicename );
+		}
+
+		if ( $is_replaceable ) {
+			$data['user_nicename'] = $this->get_unique_slug( $slug, (int) $user_id, $login_slug );
+		}
+
+		return $data;
+	}
+
+	/**
+	 * Returns the slug for a display name.
+	 *
+	 * Limited to characters and a length that WordPress accepts each time it saves the user.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access public
+	 *
+	 * @param string $display_name The user's display name.
+	 * @return string The slug.
+	 */
+	public function get_slug( $display_name ) {
+		$slug = sanitize_title( sanitize_user( sanitize_title( $display_name ), true ) );
+		$slug = trim( substr( $slug, 0, 50 ), '-' );
+
+		// Names without any Latin characters.
+		if ( empty( $slug ) ) {
+			$slug = $this->get_fallback_slug( $display_name );
+		}
+
+		return $slug;
+	}
+
+	/**
+	 * Returns the slug for a display name without any Latin characters.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access protected
+	 *
+	 * @param string $display_name The user's display name.
+	 * @return string The slug.
+	 */
+	protected function get_fallback_slug( $display_name ) {
+		return 'author-' . substr( md5( $display_name ), 0, 8 );
+	}
+
+	/**
+	 * Returns the slug WordPress creates from a login name.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access public
+	 *
+	 * @param string $user_login The user's login name.
+	 * @return string The slug.
+	 */
+	public function get_login_slug( $user_login ) {
+		return sanitize_title( mb_substr( $user_login, 0, 50 ) );
+	}
+
+	/**
+	 * Checks whether a nicename is a slug, or that slug with a number added to make it unique.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access public
+	 *
+	 * @param string $nicename The nicename to check.
+	 * @param string $slug     The slug it may be based on.
+	 * @return bool Whether the nicename is based on the slug.
+	 */
+	public function is_based_on( $nicename, $slug ) {
+		if ( $nicename === $slug ) {
+			return true;
+		}
+
+		return preg_match( '/-([1-9]\d*)$/', $nicename, $matches ) && $this->add_suffix( $slug, $matches[1] ) === $nicename;
+	}
+
+	/**
+	 * Checks whether a nicename was created from a display name.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access public
+	 *
+	 * @param string $nicename     The nicename to check.
+	 * @param string $display_name The display name.
+	 * @return bool Whether the nicename was created from the display name.
+	 */
+	public function is_generated( $nicename, $display_name ) {
+		// The fallback may predate a plugin that transliterates slugs.
+		return $this->is_based_on( $nicename, $this->get_slug( $display_name ) ) || $this->is_based_on( $nicename, $this->get_fallback_slug( $display_name ) );
+	}
+
+	/**
+	 * Adds a number to a slug, shortening the slug if needed.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access protected
+	 *
+	 * @param string     $slug   The slug.
+	 * @param int|string $suffix The number to add.
+	 * @return string The slug with the number added.
+	 */
+	protected function add_suffix( $slug, $suffix ) {
+		return rtrim( substr( $slug, 0, 49 - strlen( $suffix ) ), '-' ) . "-$suffix";
+	}
+
+	/**
+	 * Returns a slug that no other user has.
+	 *
+	 * WordPress only checks the nicename it came up with itself.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access protected
+	 *
+	 * @param string $slug       The slug.
+	 * @param int    $user_id    ID of the user the slug is for, 0 for new users.
+	 * @param string $login_slug Slug of the user's login, which numbers must not lead to.
+	 * @return string The unique slug.
+	 */
+	protected function get_unique_slug( $slug, $user_id, $login_slug ) {
+		global $wpdb;
+
+		$unique_slug = $slug;
+		$suffix      = 2;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		while ( ( $unique_slug === $login_slug && $slug !== $login_slug ) || $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM $wpdb->users WHERE user_nicename = %s AND ID != %d LIMIT 1", $unique_slug, $user_id ) ) ) {
+			$unique_slug = $this->add_suffix( $slug, $suffix );
+			++$suffix;
+		}
+
+		return $unique_slug;
+	}
+
+	/**
+	 * Finds pages that share their URL with an author archive.
+	 *
+	 * @author Konstantin Obenland
+	 * @since  7 - 24.12.2026
+	 * @access public
+	 *
+	 * @return array[] Pairs of a `user` and the `page` it conflicts with.
+	 */
+	public function get_conflicts() {
+		global $wp_rewrite;
+
+		if ( ! $wp_rewrite->using_permalinks() ) {
+			return array();
+		}
+
+		// Uses a real link, since plugins that remove the author base may only filter the link.
+		$path = str_replace( home_url( '/' ), '', get_author_posts_url( get_current_user_id(), self::PLACEHOLDER ) );
+		$path = trim( substr( $path, strlen( $wp_rewrite->root ) ), '/' );
+
+		if ( ! preg_match( '#^(.*/)?' . self::PLACEHOLDER . '$#', $path, $matches ) ) {
+			return array();
+		}
+
+		$parent_id = 0;
+
+		if ( ! empty( $matches[1] ) ) {
+			$parent = get_page_by_path( $matches[1] );
+
+			if ( ! $parent ) {
+				return array();
+			}
+
+			$parent_id = $parent->ID;
+		}
+
+		$pages = get_pages(
+			array(
+				'parent'       => $parent_id,
+				'hierarchical' => false,
+				'post_status'  => array( 'publish', 'private' ),
+			)
+		);
+
+		if ( ! $pages ) {
+			return array();
+		}
+
+		$pages     = array_column( $pages, null, 'post_name' );
+		$conflicts = array();
+		$users     = get_users(
+			array(
+				'nicename__in' => array_map( 'strval', array_keys( $pages ) ),
+				'fields'       => array( 'ID', 'display_name', 'user_nicename' ),
+			)
+		);
+
+		foreach ( $users as $user ) {
+			$conflicts[] = array(
+				'user' => $user,
+				'page' => $pages[ $user->user_nicename ],
+			);
+		}
+
+		return $conflicts;
 	}
 
 	/**
@@ -82,41 +332,35 @@ class Obenland_Wp_Author_Slug extends Obenland_Wp_Plugins_V5 {
 	 * @access public
 	 */
 	public function admin_notices() {
-		$conflicts = get_option( 'wp_author_slug_conflicts', array() );
+		// Only show to users who can manage users, and where they can act on it.
+		if ( ! current_user_can( 'edit_users' ) || ! in_array( get_current_screen()->id, array( 'dashboard', 'plugins', 'users', 'edit-page' ), true ) ) {
+			return;
+		}
+
+		$conflicts = $this->get_conflicts();
 
 		if ( empty( $conflicts ) ) {
 			return;
 		}
 
-		// Only show to users who can manage users.
-		if ( ! current_user_can( 'edit_users' ) ) {
-			return;
-		}
-
 		echo '<div class="notice notice-error">';
 		echo '<p><strong>' . esc_html__( 'WP Author Slug: Conflicts Detected', 'wp-author-slug' ) . '</strong></p>';
-		echo '<p>' . esc_html__( 'The following author slugs conflict with existing page slugs. This may cause sub-pages to fail loading:', 'wp-author-slug' ) . '</p>';
+		echo '<p>' . esc_html__( 'The following pages have the same URL as an author archive. Visitors may see the archive instead of the page:', 'wp-author-slug' ) . '</p>';
 		echo '<ul>';
 
 		foreach ( $conflicts as $conflict ) {
-			$user = get_userdata( $conflict['user_id'] );
-			$page = get_post( $conflict['page_id'] );
-
-			if ( $user && $page ) {
-				$user_slug = sanitize_title( $user->display_name );
-				printf(
-					/* translators: 1: User name, 2: User slug, 3: Page edit link, 4: Page title */
-					'<li>' . wp_kses_post( __( 'User "%1$s" (slug: <code>%2$s</code>) conflicts with page: <a href="%3$s">%4$s</a>.', 'wp-author-slug' ) ) . '</li>',
-					esc_html( $user->display_name ),
-					esc_html( $user_slug ),
-					esc_url( get_edit_post_link( $page->ID ) ),
-					esc_html( $page->post_title )
-				);
-			}
+			printf(
+				/* translators: 1: User name, 2: User slug, 3: Page edit link, 4: Page title */
+				'<li>' . wp_kses_post( __( 'User "%1$s" (slug: <code>%2$s</code>) conflicts with page: <a href="%3$s">%4$s</a>.', 'wp-author-slug' ) ) . '</li>',
+				esc_html( $conflict['user']->display_name ),
+				esc_html( $conflict['user']->user_nicename ),
+				esc_url( get_edit_post_link( $conflict['page']->ID ) ),
+				esc_html( $conflict['page']->post_title )
+			);
 		}
 
 		echo '</ul>';
-		echo '<p>' . esc_html__( 'Please change the slug of the conflicting pages, then deactivate and reactivate this plugin to clear the conflicts.', 'wp-author-slug' ) . '</p>';
+		echo '<p>' . esc_html__( 'Please change the slug of the page or the display name of the user. This notice goes away once they no longer conflict.', 'wp-author-slug' ) . '</p>';
 		echo '</div>';
 	}
 }
