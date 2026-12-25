@@ -18,12 +18,13 @@ const {
 } = require( '../utils' );
 
 test.describe( 'Plugins screen', () => {
-	test.afterEach( async ( { requestUtils } ) => {
-		await requestUtils.activatePlugin( 'wp-author-slug' );
+	test.afterAll( () => {
 		php( `
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
 			$GLOBALS['wpdb']->query( "DELETE FROM {$GLOBALS['wpdb']->users} WHERE user_login LIKE 'many-%'" );
 			delete_user_meta( get_user_by( 'login', 'admin' )->ID, 'locale' );
 			wp_cache_flush();
+			activate_plugin( 'wp-author-slug/wp-author-slug.php' );
 		` );
 		setUsers( {} );
 	} );

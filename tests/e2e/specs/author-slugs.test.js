@@ -11,7 +11,6 @@ const { test, expect } = require( '@wordpress/e2e-test-utils-playwright' );
  * Internal dependencies
  */
 const {
-	php,
 	setUsers,
 	openOwnProfile,
 	editUser,
@@ -44,8 +43,7 @@ async function addUser( page, username, firstName, lastName ) {
 }
 
 test.describe( 'Author slugs', () => {
-	test.afterEach( async ( { requestUtils } ) => {
-		await requestUtils.deactivatePlugin( 'wp-author-slug-transliteration' );
+	test.afterAll( () => {
 		setUsers( {} );
 	} );
 
@@ -86,13 +84,10 @@ test.describe( 'Author slugs', () => {
 		page,
 		context,
 	} ) => {
-		setUsers( { 'secret-login': 'Jane Doe' } );
-		const id = php( `
-			echo get_user_by( 'login', 'secret-login' )->ID;
-		` );
+		const ids = setUsers( { 'secret-login': 'Jane Doe' } );
 		await context.clearCookies();
 
-		await page.goto( `/?author=${ id }` );
+		await page.goto( `/?author=${ ids[ 'secret-login' ] }` );
 
 		await expect( page ).toHaveURL( '/author/jane-doe/' );
 		await expect(
@@ -105,6 +100,9 @@ test.describe( 'Author slugs', () => {
 		page,
 	} ) => {
 		setUsers( { 'secret-login': 'Jane Doe' } );
+		await page.goto( '/wp-admin/users.php' );
+		await editUser( page, 'secret-login' );
+		const editUrl = page.url();
 
 		for ( const [ displayName, slug ] of [
 			[ 'Иван', 'author-acd41b5f' ],
@@ -113,12 +111,10 @@ test.describe( 'Author slugs', () => {
 				'jane-wilhelmina-alexandra-von-und-zu-hohenlohe-lan',
 			],
 		] ) {
-			await page.goto( '/wp-admin/users.php' );
-			await editUser( page, 'secret-login' );
+			await page.goto( editUrl );
 			await changeDisplayName( page, displayName );
 			// WordPress sanitizes the stored slug each time it saves the user.
-			await page.goto( '/wp-admin/users.php' );
-			await editUser( page, 'secret-login' );
+			await page.goto( editUrl );
 			await page.getByRole( 'button', { name: 'Update User' } ).click();
 			await expect( page.getByText( 'User updated.' ) ).toBeVisible();
 
@@ -129,21 +125,35 @@ test.describe( 'Author slugs', () => {
 		}
 	} );
 
-	test( 'a transliteration plugin also changes author slugs', async ( {
-		page,
-		requestUtils,
-	} ) => {
-		await requestUtils.activatePlugin( 'wp-author-slug-transliteration' );
+	test.describe( 'with a transliteration plugin', () => {
+		test.beforeEach( async ( { requestUtils } ) => {
+			await requestUtils.activatePlugin(
+				'wp-author-slug-transliteration'
+			);
+		} );
 
-		await addUser( page, 'secret-login', 'Иван', '' );
+		test.afterEach( async ( { requestUtils } ) => {
+			await requestUtils.deactivatePlugin(
+				'wp-author-slug-transliteration'
+			);
+		} );
 
-		await expectAuthorSlug( page, 'secret-login', 'ivan' );
+		test( 'a transliteration plugin also changes author slugs', async ( {
+			page,
+		} ) => {
+			setUsers( {} );
+
+			await addUser( page, 'secret-login', 'Иван', '' );
+
+			await expectAuthorSlug( page, 'secret-login', 'ivan' );
+		} );
 	} );
 
 	test( 'a user created through the REST API gets their name, until a slug is chosen there on purpose', async ( {
 		page,
 		requestUtils,
 	} ) => {
+		setUsers( {} );
 		const user = await requestUtils.createUser( {
 			username: 'secret-login',
 			email: 'secret-login@example.test',

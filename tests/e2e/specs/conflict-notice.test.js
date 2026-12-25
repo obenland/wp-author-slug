@@ -13,33 +13,27 @@ const { test, expect } = require( '@wordpress/e2e-test-utils-playwright' );
 const { php, setUsers, editUser, changeDisplayName } = require( '../utils' );
 
 test.describe( 'Conflicts between author archives and pages', () => {
-	test.beforeEach( () => {
-		setUsers( { 'secret-login': 'About Us' } );
+	test.afterAll( () => {
+		setUsers( {} );
+	} );
+
+	test( 'a notice names them until they are resolved', async ( { page } ) => {
+		const ids = setUsers( { 'secret-login': 'About Us' } );
 		php( `
 			wp_insert_post( array(
 				'post_type'   => 'page',
 				'post_title'  => 'Our Story',
 				'post_name'   => 'about-us',
 				'post_status' => 'publish',
+				'post_author' => ${ ids[ 'secret-login' ] },
 				'post_parent' => wp_insert_post( array(
 					'post_type'   => 'page',
 					'post_title'  => 'Author',
 					'post_status' => 'publish',
+					'post_author' => ${ ids[ 'secret-login' ] },
 				) ),
 			) );
 		` );
-	} );
-
-	test.afterEach( () => {
-		php( `
-			foreach ( array( 'author/about-us', 'author' ) as $path ) {
-				wp_delete_post( get_page_by_path( $path )->ID, true );
-			}
-		` );
-		setUsers( {} );
-	} );
-
-	test( 'a notice names them until they are resolved', async ( { page } ) => {
 		const notice = page.getByText(
 			'User "About Us" (slug: about-us) conflicts with page: Our Story.'
 		);

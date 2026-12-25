@@ -20,39 +20,55 @@ const { expect } = require( '@wordpress/e2e-test-utils-playwright' );
 const PASSWORD = 'Correct-Horse-Battery-Staple-1';
 
 /**
+ * Container that runs WP-CLI, once it is known.
+ *
+ * @type {string|undefined}
+ */
+let container;
+
+/**
  * Runs PHP on the test site.
+ *
+ * Only looks up the container with wp-env, which takes longer than talking to Docker directly.
  *
  * @param {string} code PHP code.
  * @return {string} Its output.
  */
 function php( code ) {
-	return execFileSync(
+	container ??= execFileSync(
 		'wp-env',
 		[
 			'run',
 			'cli',
 			`--config=${ process.env.E2E_WP_ENV_CONFIG || '.wp-env.json' }`,
-			...[ 'wp', 'eval', code.replace( /\s+/g, ' ' ) ],
+			'hostname',
 		],
-		{ encoding: 'utf8', stdio: [ 'ignore', 'pipe', 'inherit' ] }
+		{ encoding: 'utf8', stdio: [ 'ignore', 'pipe', 'pipe' ] }
 	).trim();
+
+	return execFileSync( 'docker', [ 'exec', container, 'wp', 'eval', code ], {
+		encoding: 'utf8',
+		stdio: [ 'ignore', 'pipe', 'inherit' ],
+	} ).trim();
 }
 
 /**
  * Replaces all users other than the admin, and what they wrote.
  *
  * @param {Object} users Display names by username. Each user gets a post titled "Post 1", "Post 2", and so on.
+ * @return {Object} User IDs by username.
  */
 function setUsers( users ) {
-	php( `
+	const ids = php( `
 		require_once ABSPATH . 'wp-admin/includes/user.php';
 		require_once ABSPATH . 'wp-admin/includes/ms.php';
 		foreach ( get_users( array( 'blog_id' => 0, 'login__not_in' => array( 'admin' ) ) ) as $user ) {
-			foreach ( get_posts( array( 'author' => $user->ID, 'post_status' => 'any', 'numberposts' => -1 ) ) as $post ) {
+			foreach ( get_posts( array( 'author' => $user->ID, 'post_type' => 'any', 'post_status' => 'any', 'numberposts' => -1 ) ) as $post ) {
 				wp_delete_post( $post->ID, true );
 			}
 			is_multisite() ? wpmu_delete_user( $user->ID ) : wp_delete_user( $user->ID );
 		}
+		$ids    = array();
 		$number = 0;
 		foreach ( json_decode( '${ JSON.stringify( users ) }', true ) as $login => $display_name ) {
 			$id = wp_insert_user( array(
@@ -67,12 +83,16 @@ function setUsers( users ) {
 				'post_title'  => 'Post ' . ++$number,
 				'post_status' => 'publish',
 			) );
+			$ids[ $login ] = $id;
 		}
+		echo wp_json_encode( $ids );
 	` );
+
+	return JSON.parse( ids );
 }
 
 /**
- * Submits the login form in a new browser session.
+ * Signs in as another user in a new browser session.
  *
  * @param {import('@playwright/test').Browser} browser  Browser.
  * @param {string}                             username Username.
@@ -82,17 +102,12 @@ async function openOwnProfile( browser, username ) {
 	const context = await browser.newContext( {
 		storageState: { cookies: [], origins: [] },
 	} );
+	await context.request.post( '/wp-login.php', {
+		form: { log: username, pwd: PASSWORD },
+		maxRedirects: 0,
+	} );
 	const page = await context.newPage();
-
-	await page.goto( '/wp-login.php?redirect_to=/wp-admin/profile.php' );
-	// WordPress moves the focus after a delay, which could redirect what gets filled in.
-	await expect(
-		page.getByLabel( 'Username or Email Address' )
-	).toBeFocused();
-	await page.getByLabel( 'Username or Email Address' ).fill( username );
-	await page.getByLabel( 'Password', { exact: true } ).fill( PASSWORD );
-	await page.getByRole( 'button', { name: 'Log In' } ).click();
-	await page.waitForURL( /\/profile\.php/ );
+	await page.goto( '/wp-admin/profile.php' );
 
 	return page;
 }

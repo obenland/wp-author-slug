@@ -59,7 +59,7 @@ The plugin has two PHP files:
 
 Tests live in `tests/`. `tests/bootstrap.php` loads the plugin on `muplugins_loaded`; the WordPress test suite comes from the wp-env container, so PHPUnit doesn’t run on the host. The bootstrap also measures the lines that run while the plugin loads, which PHPUnit leaves out.
 
-Each feature has a Playwright test in `tests/e2e/`; add one with every new feature. `specs/` runs on the development site, `multisite/` on the network. The helpers in `tests/e2e/utils.js` replace **all** users other than `admin`.
+Each feature has a Playwright test in `tests/e2e/`; add one with every new feature. `specs/` runs on the development site, `multisite/` on the network. The helpers in `tests/e2e/utils.js` replace **all** users other than `admin`, so each test that needs users starts with `setUsers()`, and tests of the same site can’t run at the same time. The two sites can, but only once both have started: Chrome drops requests while Docker sets up another site.
 
 ### Activation/deactivation are bulk user mutations
 
