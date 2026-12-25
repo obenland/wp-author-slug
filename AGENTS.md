@@ -76,7 +76,7 @@ Tests live in `tests/`. `tests/bootstrap.php` loads the plugin on `muplugins_loa
 ## Release
 
 1. Bump `Version:` in `wp-author-slug.php`, `Stable tag:` in `README.md` and `version` in `package.json`. Add a `### 8` block to the changelog in `README.md`, and update its upgrade notice.
-2. Merge, then tag with the bare version number (`git tag 8 && git push origin 8`). `deploy.yml` ships the tag to WordPress.org, without the files in `.distignore`, and `release.yml` creates the GitHub release.
+2. Merge, then tag with the bare version number (`git fetch origin && git tag 8 origin/trunk && git push origin 8`). `deploy.yml` ships the tag to WordPress.org, without the files in `.distignore`, and `release.yml` creates the GitHub release.
 
 Add new files that only development needs to `.distignore`, or they ship with the plugin.
 
