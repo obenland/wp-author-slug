@@ -39,10 +39,10 @@ jobs:
             - name: npm install
               run: npm ci
 
-            # The runner has the system packages. Installing them again slows down the start of WordPress.
             # Tests have to wait for both sites, since Chrome drops requests when Docker sets up another one.
             - name: Start WordPress and a network, and install the browser
               run: |
+                  # The runner has the system packages. Installing them again slows down the start of WordPress.
                   node_modules/.bin/playwright install --only-shell chromium &
                   browser=$!
                   npm run start:multisite &
