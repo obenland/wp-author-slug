@@ -3,7 +3,8 @@
 	"phpVersion": "8.3",
 	"testsEnvironment": false,
 	"mappings": {
-		"wp-content/plugins/wp-author-slug": "."
+		"wp-content/plugins/wp-author-slug": ".",
+		"wp-content/plugins/wp-author-slug-transliteration": "./tests/e2e/plugins/wp-author-slug-transliteration"
 	},
 	"lifecycleScripts": {
 		"afterStart": "npx wp-env run cli wp plugin activate wp-author-slug"

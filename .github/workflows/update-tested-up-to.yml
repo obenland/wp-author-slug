@@ -71,7 +71,7 @@ jobs:
                   echo "Bump needed: $current -> $short (WP $latest)"
 
     validate:
-        name: Validate against latest WordPress
+        name: Validate against latest WordPress (PHPUnit)
         needs: check
         if: needs.check.outputs.needs_update == 'true'
         runs-on: ubuntu-latest
@@ -106,14 +106,94 @@ jobs:
             - name: Start WordPress (latest stable)
               run: npm run start:tests
 
+            - name: Check that WordPress ${{ needs.check.outputs.version }} is installed
+              shell: bash
+              env:
+                  VERSION: ${{ needs.check.outputs.version }}
+              run: |
+                  set -euo pipefail
+                  installed=$(npm run --silent wp-env -- run cli --config .wp-env.tests.json wp core version)
+                  echo "Installed: $installed"
+                  [[ "$installed" == "$VERSION" || "$installed" == "$VERSION".* ]]
+
             - name: Run PHP unit tests (single site) against latest WordPress
               run: npm run test-php
 
             - name: Run PHP unit tests (multisite) against latest WordPress
               run: npm run test-php-multisite
 
+    validate-e2e:
+        name: Validate against latest WordPress (Playwright)
+        needs: check
+        if: needs.check.outputs.needs_update == 'true'
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        env:
+            WP_ENV_CORE: 'https://wordpress.org/wordpress-latest.zip'
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Setup Node.js (.nvmrc)
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version-file: '.nvmrc'
+                  cache: npm
+
+            - name: Cache Playwright browsers
+              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              id: playwright-cache
+              with:
+                  path: ~/.cache/ms-playwright
+                  key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+            - name: npm install
+              run: npm ci
+
+            - name: Install Playwright browsers
+              if: steps.playwright-cache.outputs.cache-hit != 'true'
+              run: npx playwright install --with-deps chromium
+
+            - name: Start WordPress (latest stable)
+              run: npm run start
+
+            - name: Start WordPress network (latest stable)
+              run: npm run start:multisite
+
+            - name: Check that WordPress ${{ needs.check.outputs.version }} is installed
+              shell: bash
+              env:
+                  VERSION: ${{ needs.check.outputs.version }}
+              run: |
+                  set -euo pipefail
+                  installed=$(npm run --silent wp-env -- run cli wp core version)
+                  echo "Installed: $installed"
+                  [[ "$installed" == "$VERSION" || "$installed" == "$VERSION".* ]]
+                  installed=$(npm run --silent wp-env -- run cli --config .wp-env.multisite.json wp core version)
+                  echo "Installed: $installed"
+                  [[ "$installed" == "$VERSION" || "$installed" == "$VERSION".* ]]
+
+            - name: Run Playwright tests against latest WordPress
+              env:
+                  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+              run: npm run test-e2e
+
+            - name: Run Playwright tests on a network against latest WordPress
+              env:
+                  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+              run: npm run test-e2e-multisite
+
+            - name: Upload artifacts on failure
+              if: failure()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: playwright-artifacts-update-tested-up-to
+                  path: artifacts/
+                  retention-days: 14
+
     update:
-        needs: [check, validate]
+        needs: [check, validate, validate-e2e]
         # Pin to trunk so a workflow_dispatch from a feature branch can't
         # auto-merge that branch's changes into trunk (peter-evans/create-pull-request
         # would otherwise produce a PR from the dispatched branch's tree).
